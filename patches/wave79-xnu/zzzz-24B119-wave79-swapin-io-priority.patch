@@ -50,17 +50,17 @@
  	if (kr == KERN_SUCCESS) {
 --- a/bsd/vm/vm_unix.c
 +++ b/bsd/vm/vm_unix.c
-@@ -695,6 +695,13 @@
- extern uint32_t vm_cheads;
- extern vm_chead_select_t vm_chead_select;
- extern boolean_t vm_chead_rehint;
-+
+@@ -691,6 +691,13 @@
+ #endif /* DEVELOPMENT || DEBUG */
+ #endif /* PAGE_SLEEP_WITH_INHERITOR */
+ 
 +extern int vm_swapin_iotier_boost_enabled;
 +SCALABLE_COUNTER_DECLARE(vm_swapin_iotier_grants);
 +SYSCTL_INT(_vm, OID_AUTO, swapin_iotier_boost, CTLFLAG_RD | CTLFLAG_LOCKED,
 +    &vm_swapin_iotier_boost_enabled, 0, "Demand swap-in transient I/O priority");
 +SYSCTL_SCALABLE_COUNTER(_vm, swapin_iotier_grants, vm_swapin_iotier_grants,
 +    "Demand swap-in transient I/O grants");
- #if DEVELOPMENT || DEBUG
- SYSCTL_UINT(_vm, OID_AUTO, compressor_heads, CTLFLAG_RD | CTLFLAG_LOCKED, &vm_cheads, 0, "");
- SYSCTL_UINT(_vm, OID_AUTO, compressor_head_select, CTLFLAG_RD | CTLFLAG_LOCKED, &vm_chead_select, 0, "");
++
+ #if COMPRESSOR_PAGEOUT_CHEADS_MAX_COUNT > 1
+ extern uint32_t vm_cheads;
+ extern vm_chead_select_t vm_chead_select;

@@ -651,7 +651,7 @@ void cpufreqGovernorThread(void *, wait_result_t)
                     const unsigned effBusy = (busy >= 750u) ? busy : ((avgB * 2u > 1000u) ? 1000u : (avgB * 2u));
                     const unsigned targetBusy = busy >= 750u ? 700u : 920u;
                     wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * effBusy / targetBusy);
-                    const uint32_t bgCapKhz = (busy >= 850u) ? 2534400u : ((busy >= 750u) ? 1996800u :
+                    const uint32_t bgCapKhz = (busy >= 850u) ? 2227200u : ((busy >= 750u) ? 1785600u :
                         ((avgB >= 700u) ? 1555200u : ((avgB >= 280u) ? 1152000u : ((avgB >= 120u) ? 748800u : 556800u))));
                     const unsigned bgCapIdx = idxAtMostKhz(st, bgCapKhz);
                     if (wantIdx > bgCapIdx)

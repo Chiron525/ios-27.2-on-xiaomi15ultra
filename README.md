@@ -2,7 +2,7 @@
 
 在 **Xiaomi 15 Ultra（代号 `xuanyuan`，Snapdragon 8 Elite / SM8750，Adreno 830）** 上基于 [UniXNU](https://github.com/UniXNU/UniXNU) 架构原生引导并运行 **arm64e iOS 27.2（`24B119` / `iPhone19,7`）** 的开源设备支持仓库。
 
-> [English README](README_EN.md) · [最新真机进度报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [English README](README_EN.md) · [金牌基线交接文档 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ---
 
@@ -17,25 +17,25 @@
 
 ## 硬件与子系统实测状态总览
 
-以下状态均基于小米 15 Ultra 真机 **1-shot `boot_b` 清洁安装（`--wipe-data`）** 实测验证（基线 **Boot 380**，累计 **Wave 78 Boot 385** 与 **Wave 79 Boot 386** 阶段验证）：
+以下状态均基于小米 15 Ultra 真机 **1-shot `boot_b` 清洁安装（`--wipe-data`）** 实测验证（金牌基线 **Boot 388 / 389**，含 **Wave 78 双/三频 GNSS** 与 **Wave 79c 共享系统着色器缓存 + 冷启动优化** 全量实测）：
 
 | 子系统 | 硬件 / 协议 | 状态 | 实测关键指标与说明 |
 | --- | --- | :---: | --- |
 | **内核与 ISA 兼容** | SM8750 Oryon + XNU 12377 (`24B119`) | ✅ 已打通 | 8 核 SMP、T8160 PAUTH_LR 页级重写 + CSSC 快速 EL0 模拟；全量内核 `FP_ARITH=0`（42/42） |
 | **存储（UFS + APFS）** | SM8750 UFS 4.0 + SMMU (`DadaUfs`) | ✅ 已打通 | 原生 UFS 只读系统卷 + 持久化 Data 覆盖层、`lun5_phys_wr=0`、含上游 PR #403 Swap-in I/O 提权 |
-| **GPU 与 Metal** | Adreno 830 (`Adreno830` + `AdrenoMetal` / Turnip) | ✅ 已打通 | 硬件加速桌面 / 应用 / 游戏；双 GPU 二进制 `CSSC=0`；PvZ `102.63 FPS`（Boot 385）/ `110.43 FPS`（Boot 384）；Wave 79 共享系统着色器缓存正在 Boot 387 收尾 |
-| **显示与 120Hz 高刷** | MIPI DSI LTPO + 背光 + DRR | ✅ 已打通 | 120Hz 异步送显、29 项动画基准 `102–115 FPS`、硬件背光亮度调节正常、`drr_panel_fail=0` |
+| **GPU 与 Metal** | Adreno 830 (`Adreno830` + `AdrenoMetal` / Turnip) | ✅ 已打通 | 硬件加速桌面 / 应用 / 游戏；双 GPU 二进制 `CSSC=0`；**Wave 79c iOS 共享系统着色器缓存实机激活（`1,288` 文件 / `9.07 MB`，`/System/Library/Extensions/NativeAdrenoMetal.cache` 只读共享）**；Poster 扩展准入保护实现 **`MOUNT_FAIL=0 / slot_ref=0 / BO_FAIL=0`**，**PvZ `100.40 FPS`** |
+| **显示与 120Hz 高刷** | MIPI DSI LTPO + 背光 + DRR | ✅ 已打通 | 120Hz 异步送显、29 项动画基准 **`108.42 / 116.15 / 110.84 FPS`**（冷开 App 资源库 `103.53 FPS`、首滑 `120.26 FPS` 零卡顿）、硬件背光亮度调节正常、`drr_panel_fail=0` |
 | **触摸与实体按键** | Synaptics S3910 SPI/GPI + PMIC PON | ✅ 已打通 | 多点触控、电源/音量键 HID 事件、锁屏/唤醒正常 |
 | **Wi-Fi 与 AWDL** | Qualcomm WCN7880 / Peach (`Ath12kWifi`) | ✅ 已打通 | 2.4G / 5GHz STA、Safari 联网、AWDL/隔空投送并发 21/21 快照稳定 |
 | **蓝牙** | Qualcomm Ganges UART (`QcaBluetooth`) | ✅ 已打通 | 蓝牙固件加载、扫描与发现正常（与 AWDL 共存） |
 | **蜂窝基带与双卡（DSDS）** | SM8750 MPSS + IPA (`QcomBaseband`) | ✅ 已打通 | 双实体 SIM 卡管理、4G/5G SA 数据通路、语音通话（`lun5_phys_wr=0`） |
-| **双频 / 三频 GNSS 定位** | MPSS `QMI_LOC` (`0x00E0`/`0x00E7` + TLV `0x11`/`0x12`/`0x13`) + `xuanyuan-gnssd` | ✅ 已打通 | **Boot 385/386 真机实测激活 GPS L5 + 北斗 B2a + 伽利略 E5a + QZSS L5**（`sig_mask=0x926d9`，室内 **`sv_vis=80, sv_trk=56, sv_dual_freq=18`**）；`CoreLocation` 室内精度 **`10.6m`**，**Safari `navigator.geolocation` 实测定位成功（`12.165m`，零伪造坐标）** |
+| **双频 / 三频 GNSS 定位** | MPSS `QMI_LOC` (`0x00E0`/`0x00E7` + TLV `0x11`/`0x12`/`0x13`) + `xuanyuan-gnssd` | ✅ 已打通 | **真机激活 GPS L5 + 北斗 B2a + 伽利略 E5a + QZSS L5**（`sig_mask=0x926d9`，室内 **`sv_vis=74–80, sv_trk=52–56, sv_dual_freq=17–18`**）；`CoreLocation` 室内精度 `10.6–14.3m`，**Apple 地图实机蓝点渲染 + Safari `navigator.geolocation` 实时定位（`12.868m`，偏差 `21.37m`，零伪造坐标）**双重通过 |
 | **音频、麦克风与振动** | ADSP AudioReach + TAS25xx 功放 + 线性马达 | ✅ 已打通 | 双扬声器外放、听筒、麦克风录音、Taptic Engine 触感反馈与安全看门狗 |
 | **手电筒（Torch）** | SPMI PMIC Flash LED | ✅ 已打通 | 接入 iOS 27.2 控制中心 25/50/75/关四档亮度，带安全电流/温控/超时保护 |
 | **传感器** | ADSP SSC + `SensorsBridge` | ✅ 基本打通 | 陀螺仪、加速度计、磁力计（指南针）、气压计、屏幕旋转；真实 ALS 自动亮度与贴耳熄屏持续优化中 |
 | **原生 USB-C（Gen2）** | SM8750 DWC3 (`XuanyuanUsbDwc3`) | ✅ 已打通 | SuperSpeedPlus Gen2（`operatingSSPlus=1, speedEnum=2`）、Apple `usbmuxd`/`lockdownd` 原生识别与 `49/49` 数据校验 |
 | **硬件视频解码** | SM8750 Iris VPU (`QcomIris`) | ✅ 已打通 | 硬件解码管线就绪（VideoToolbox / `videocodecd`） |
-| **CPU 调频与温控** | SM8750 Oryon SCMI FastChannels (`XuanyuanCpuFreq`) + TSENS | 🟡 持续优化 | 支持动态升降频与 `82°C–101°C` 阶梯温控；Wave 79 已放开冷启动锁低频限制，持续优化冷操作流畅度 |
+| **CPU 调频与温控** | SM8750 Oryon SCMI FastChannels (`XuanyuanCpuFreq`) + TSENS | ✅ 已打通 | 动态升降频 + `82°C–101°C` 阶梯温控；Wave 79c 放开冷启动锁低频限制并配合 `vm.swapin_iotier_boost=1`（`ufs_inf_ms_end` 降至 `98.5s`） |
 | **摄像头（CAMSS）** | Qualcomm Titan CAMSS | ⏳ 待适配 | 尚未接入（上游 `QcomCamera` 仅支持 SM8550） |
 
 ---

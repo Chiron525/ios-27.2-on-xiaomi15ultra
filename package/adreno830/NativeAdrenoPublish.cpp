@@ -348,6 +348,23 @@ CoreBox *slotBox(unsigned s)
     if(g.slots[s].connection)return g.slots[s].connection->box();
     return g.slots[s].orphan;
 }
+bool isBackgroundPoster(const char *name,size_t size)
+{
+    return NativeAdrenoNameContains(name,"Poster") && strncmp(name,"PosterBoard",size)!=0;
+}
+/* Only live background posters count toward admission. Called with g.lock held. */
+bool posterLimitReachedLocked(const char *opener)
+{
+    unsigned poster_live=0,same_poster_live=0;
+    for(unsigned s=0;s<NativeAdrenoMaxClients;++s) {
+        if(!g.slots[s].connection)continue;
+        const CoreBox *box=slotBox(s);
+        if(!box || !isBackgroundPoster(box->name,sizeof box->name))continue;
+        ++poster_live;
+        if(!strncmp(box->name,opener,sizeof box->name))++same_poster_live;
+    }
+    return same_poster_live>=1 || poster_live>=4;
+}
 bool slotFree(unsigned s) {return !g.slots[s].connection && !g.slots[s].orphan;}
 bool anyOrphan()
 {
@@ -480,6 +497,13 @@ IOReturn AGXDeviceUserClient::mount(bool kernel)
     const bool large=!kernel && NativeAdrenoListNamesProcess(NativeAdrenoLargeClientList,name_,sizeof name_);
     const bool listed=!kernel && NativeAdrenoListNamesProcess(NativeAdrenoSandboxGrantList,name_,sizeof name_);
     IOLockLock(g.lock);
+    /* Recheck under the slot lock in case another poster mounted after the open check. */
+    if(!kernel && isBackgroundPoster(name_,sizeof name_) && posterLimitReachedLocked(name_)) {
+        IOLockUnlock(g.lock);
+        delete box;
+        IOLockFree(lock);
+        return kIOReturnUnsupported;
+    }
     /* An orphan whose jobs completed goes first: its slot (the render server's own slot 0 after a crash) and its memory. */
     if(anyOrphan())reapOrphans();
     /* Slot 0 (the render server's window) is the render server's alone; the large class (NativeAdrenoLargeClientList and a second
@@ -1307,6 +1331,26 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
     const bool kernel=owningTask==kernel_task;
     char opener[20]={};
     proc_selfname(opener,sizeof opener);
+    /* No camera ISP on xuanyuan yet: cameracaptured only drives PMIC Torch and otherwise crashes
+     * in PortraitFilters PrewarmThreadSafeSBPs on binary metallib reflection. Refuse cleanly so
+     * MTLCreateSystemDefaultDevice() returns nil without tripping slot_ref or MOUNT_FAIL. */
+    if(!kernel && !strncmp(opener,"cameracaptured",sizeof opener)) {
+        discard();
+        return kIOReturnUnsupported;
+    }
+    if(!kernel && !strncmp(opener,"AegirPoster",sizeof opener)) {
+        discard();
+        return kIOReturnUnsupported;
+    }
+    if(!kernel && isBackgroundPoster(opener,sizeof opener)) {
+        IOLockLock(g.lock);
+        const bool refused=posterLimitReachedLocked(opener);
+        IOLockUnlock(g.lock);
+        if(refused) {
+            discard();
+            return kIOReturnUnsupported;
+        }
+    }
     if(!kernel && (macf || resolver!=uint32_t(kIOReturnSuccess))) {
         connection->setProperty("NativeSandboxGrant",kOSBooleanTrue);
         native_adreno_metal_diag.grants=native_adreno_metal_diag.grants+1;

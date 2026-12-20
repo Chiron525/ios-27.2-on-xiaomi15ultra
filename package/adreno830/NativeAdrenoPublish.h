@@ -29,11 +29,9 @@ class OSDictionary;
  * so the table ends at 0xFFFFE000 as before; slots 12-31 have no window there. 16 GiB aperture (pagani-gpu-va=16, 2026-10-30, the
  * default since 2026-10-31: every app and extension may be a Metal client, and eleven windows were all a 4 GiB space could cut: run
  * 20261031-223924 refused Maps, Spotlight, MobileSlideShow, FindMy and AegirPoster a device): slot 0 as before, slots 1-3 large
- * at 0x20000000 (512 MiB) each from 0x80000000, slots 4-31 small at 0x1C000000 (448 MiB) each from 0xE0000000, the last one (slot
- * 31, 0x1FFFE000, about 512 MiB) up to 0x3FFFFE000. No window crosses a multiple of 4 GiB: slot 4 ends at 0xFC000000, slots 5, 14 and 23
- * start at 4, 8 and 12 GiB, and the 64 MiB before each of those is nobody's. Addresses past 4 GiB are Linux's and upstream's everyday, a
- * single buffer across the line nobody could show running: a BO of a client that filled slot 5 of the first table would have been one, and
- * the first client past the line comes a minute after boot.
+ * at 0x20000000 (512 MiB) each from 0x80000000, slot 4 at 0xE0000000 with 448 MiB, slots 5-8 with 1 GiB each, slots 9-16 with
+ * 512 MiB each, and slots 17-30 with 256 MiB each. Slot 31 has 0x1FFFE000 bytes (about 512 MiB) up to 0x3FFFFE000. No window crosses a
+ * multiple of 4 GiB: slot 4 ends at 0xFC000000, leaving a 64 MiB gap, and slots 5, 9 and 17 start at 4, 8 and 12 GiB.
  * 2 GiB aperture (pagani-gpu-va=2): the old table, slot 0 0x20000000 + 0x40000000
  * and slots 1-3 0x60000000 / 0x6AAA9000 / 0x75552000, 0x0AAA9000 each; slots 4-31 have no window there (bytes 0) and are never handed
  * out.
@@ -43,7 +41,7 @@ class OSDictionary;
  * KaleidoscopePoster faulted 17 times when the wallpaper gallery opened (run 20261030-144045-m8-full-1). Thirty-two (2026-10-30
  * evening): MobileSMS faulted five times in CI::GLContext::init (run 20261030-213341-island-apps-1), an app the list did not name.
  * Each slot is also a submit range (NativeAdrenoSubmitRanges) with its own reserved job. */
-enum : unsigned {NativeAdrenoMaxClients=32,NativeAdrenoLargeSlots=3,NativeAdrenoListedSmallKeep4G=3,NativeAdrenoListedSmallKeep16G=4};
+enum : unsigned {NativeAdrenoMaxClients=32,NativeAdrenoLargeSlots=3,NativeAdrenoListedSmallKeep4G=3,NativeAdrenoListedSmallKeep16G=2};
 struct NativeAdrenoClientWindow {uint64_t start,bytes;};
 inline constexpr NativeAdrenoClientWindow NativeAdrenoClientWindows4G[NativeAdrenoMaxClients]={
     {0x20000000ull,0x60000000ull},
@@ -57,9 +55,12 @@ inline constexpr NativeAdrenoClientWindow NativeAdrenoClientWindows16G[NativeAdr
     {0x80000000ull,0x20000000ull},{0xA0000000ull,0x20000000ull},{0xC0000000ull,0x20000000ull},
     {0xE0000000ull,0x1C000000ull},
     {0x100000000ull,0x40000000ull},{0x140000000ull,0x40000000ull},{0x180000000ull,0x40000000ull},{0x1C0000000ull,0x40000000ull},
-    {0x200000000ull,0x40000000ull},{0x240000000ull,0x40000000ull},{0x280000000ull,0x40000000ull},{0x2C0000000ull,0x40000000ull},
-    {0x300000000ull,0x20000000ull},{0x320000000ull,0x20000000ull},{0x340000000ull,0x20000000ull},{0x360000000ull,0x20000000ull},
-    {0x380000000ull,0x20000000ull},{0x3A0000000ull,0x20000000ull},{0x3C0000000ull,0x20000000ull},{0x3E0000000ull,0x1FFFE000ull}};
+    {0x200000000ull,0x20000000ull},{0x220000000ull,0x20000000ull},{0x240000000ull,0x20000000ull},{0x260000000ull,0x20000000ull},
+    {0x280000000ull,0x20000000ull},{0x2A0000000ull,0x20000000ull},{0x2C0000000ull,0x20000000ull},{0x2E0000000ull,0x20000000ull},
+    {0x300000000ull,0x10000000ull},{0x310000000ull,0x10000000ull},{0x320000000ull,0x10000000ull},{0x330000000ull,0x10000000ull},
+    {0x340000000ull,0x10000000ull},{0x350000000ull,0x10000000ull},{0x360000000ull,0x10000000ull},{0x370000000ull,0x10000000ull},
+    {0x380000000ull,0x10000000ull},{0x390000000ull,0x10000000ull},{0x3A0000000ull,0x10000000ull},{0x3B0000000ull,0x10000000ull},
+    {0x3C0000000ull,0x10000000ull},{0x3D0000000ull,0x10000000ull},{0x3E0000000ull,0x1FFFE000ull}};
 /* Whether a table is page aligned, ordered and without overlap inside [base, end), and its slots without a window come after the
  * last one with a window. */
 constexpr bool NativeAdrenoClientWindowsValid(const NativeAdrenoClientWindow *windows,uint64_t base,uint64_t end)
@@ -79,7 +80,7 @@ static_assert(NativeAdrenoClientWindowsValid(NativeAdrenoClientWindows4G,0x20000
               NativeAdrenoClientWindowsValid(NativeAdrenoClientWindows16G,0x20000000ull,0x3FFFFE000ull) &&
               NativeAdrenoClientWindows4G[11].start+NativeAdrenoClientWindows4G[11].bytes==0xFFFFE000ull &&
               NativeAdrenoClientWindows4G[0].bytes==0x60000000ull && !NativeAdrenoClientWindows4G[12].bytes &&
-              NativeAdrenoClientWindows16G[20].start+NativeAdrenoClientWindows16G[20].bytes==
+              NativeAdrenoClientWindows16G[31].start+NativeAdrenoClientWindows16G[31].bytes==
               0x3FFFFE000ull && NativeAdrenoClientWindows16G[0].bytes==0x60000000ull &&
               NativeAdrenoLargeSlots<NativeAdrenoMaxClients && NativeAdrenoMaxClients<=32,"client windows");
 /* The table for the aperture the published DeviceInfo describes (va_start + va_size; 0 = none: the 4 GiB one): above 4 GiB the 16 GiB
@@ -176,14 +177,11 @@ static inline bool NativeAdrenoListNamesProcess(const char *list,const char *nam
     }
     return false;
 }
-/* The slot a new GPU connection takes (ARCHITECTURE 6.2): slot 0 (the render server's window) for the render server when free; the
- * render server's second connection and NativeAdrenoLargeClientList a free large slot (1..NativeAdrenoLargeSlots), else a small one. A
- * small-class process the grant list names (listed: NativeAdrenoSandboxGrantList, the poster extensions) a free small slot, else
- * borrows a free large one. Any other process (an app or extension the plugin admits by class, 2026-10-30) only a small slot, and only
- * while more than NativeAdrenoListedSmallKeep4G (the 4 GiB table's eight) or NativeAdrenoListedSmallKeep16G (the 16 GiB table's 28)
- * of them are free: the listed clients always find a window however many apps hold one (with apps in every small slot the
- * lock-screen poster could not get a device and went black). The 2 GiB table has no small window: only listed processes get one of
- * slots 1-3 there. NativeAdrenoMaxClients when nothing is free for the connection. Slot 0 is never another process's. */
+/* Slot 0 is reserved for the render server (ARCHITECTURE 6.2). The render server and NativeAdrenoLargeClientList prefer slots
+ * 1..NativeAdrenoLargeSlots, then use a small slot. Foreground clients prefer 1 GiB windows among the small slots, while compact
+ * clients prefer mid-size and compact windows. Listed clients may use any free slot above 0. Other small-class clients must leave
+ * NativeAdrenoListedSmallKeep slots free, and unlisted compact clients leave 1 GiB windows for other clients.
+ * NativeAdrenoMaxClients means no eligible slot is free. */
 static inline unsigned NativeAdrenoListedSmallKeep(const NativeAdrenoClientWindow *windows)
 {
     return windows==NativeAdrenoClientWindows16G?unsigned(NativeAdrenoListedSmallKeep16G):unsigned(NativeAdrenoListedSmallKeep4G);
@@ -206,6 +204,12 @@ static inline bool NativeAdrenoNameContains(const char *haystack,const char *nee
 
 static inline bool NativeAdrenoPreferCompactWindow(const char *name,bool listed)
 {
+    if(name) {
+        constexpr char webkit[]="com.apple.WebKit";
+        size_t matched=0;
+        while(webkit[matched] && name[matched]==webkit[matched])++matched;
+        if(!webkit[matched])return false;
+    }
     if(listed || !name)return true;
     if(NativeAdrenoNameContains(name,"Widget") || NativeAdrenoNameContains(name,"Poster") ||
         NativeAdrenoNameContains(name,"Extension"))return true;
@@ -221,11 +225,8 @@ static inline unsigned NativeAdrenoClientSlotFor(bool render_server,bool large,b
     unsigned first_large=NativeAdrenoMaxClients,first_small=NativeAdrenoMaxClients,small_free=0;
     unsigned first_big_small=NativeAdrenoMaxClients,first_mid_small=NativeAdrenoMaxClients;
     unsigned first_compact_small=NativeAdrenoMaxClients;
-    const bool reserve_big_small=windows==NativeAdrenoClientWindows16G && (listed || prefer_compact);
     for(unsigned s=1;s<NativeAdrenoMaxClients;++s) {
         if(!windows[s].bytes || taken[s])continue;
-        // Keep the 1 GiB windows available for foreground clients when compact windows fill.
-        if(reserve_big_small && windows[s].bytes>=0x40000000ull)continue;
         if(s<=NativeAdrenoLargeSlots) {if(first_large==NativeAdrenoMaxClients)first_large=s;}
         else {
             if(first_small==NativeAdrenoMaxClients)first_small=s;
@@ -239,14 +240,17 @@ static inline unsigned NativeAdrenoClientSlotFor(bool render_server,bool large,b
     }
     if(render_server || large) {
         if(first_large<NativeAdrenoMaxClients)return first_large;
-        return first_mid_small<NativeAdrenoMaxClients?first_mid_small:first_small;
+        if(first_mid_small<NativeAdrenoMaxClients)return first_mid_small;
+        if(first_big_small<NativeAdrenoMaxClients)return first_big_small;
+        return first_small;
     }
-    if(!listed && !prefer_compact && first_big_small<NativeAdrenoMaxClients)return first_big_small;
     if(!listed && small_free<=NativeAdrenoListedSmallKeep(windows))return NativeAdrenoMaxClients;
+    if(!prefer_compact && first_big_small<NativeAdrenoMaxClients)return first_big_small;
     if(first_mid_small<NativeAdrenoMaxClients)return first_mid_small;
     if(first_compact_small<NativeAdrenoMaxClients)return first_compact_small;
-    if(first_big_small<NativeAdrenoMaxClients)return first_big_small;
-    return listed?first_large:first_small;
+    if(!prefer_compact)return listed?first_large:first_small;
+    if(!listed)return NativeAdrenoMaxClients;
+    return first_big_small<NativeAdrenoMaxClients?first_big_small:first_large;
 }
 /* Why an open found no slot, in one log line (adreno830_status_diag_lines, ARCHITECTURE 6.2): the process, its class (L large, l listed, a any
  * other), the free small windows against the ones kept for the listed processes, then every holder as <slot>:<name>/<seconds without a
