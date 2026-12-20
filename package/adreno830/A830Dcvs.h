@@ -20,13 +20,13 @@
  *       level reached so far allow one level more, however far the rules above ask (a burst stops at 734 MHz);
  *   down: one level after 4 consecutive windows (6 right after a step up) whose demand is <= 0.85 x the next lower level (above 734 MHz
  *       <= the next lower level: nothing keeps a load there that does not need it);
- *   idle: 64 ms without a submission and the ring empty -> the floor (pagani-gpu-dcvs-min, 160 MHz);
+ *   idle: 150 ms without a submission and the ring empty -> the floor (pagani-gpu-dcvs-min, 160 MHz);
  *   wake boost: the first submission after idle -> at least 525 MHz for 50 ms;
- *   touch boost: a new touch (PaganiInput's pagani_input_touch_events) -> at least 525 MHz until 300 ms after the last;
+ *   touch boost: a new touch (PaganiInput's pagani_input_touch_events) -> at least 900 MHz for 750 ms;
  *   under a boost the governor level follows demand up, so the boost does not end in a drop to the floor and the burst of
  *       saturated windows that follows it;
- *   late frame: the display reports a swap after its target TE while the window is more than 50 % busy -> the governor level
- *       + 1 for 100 ms, under the sustain limit;
+ *   late frame: a swap misses its target TE during a 120 Hz animation or with at least 18 % GPU busy -> up to two levels
+ *       above policy or the current level, whichever is higher, for 200 ms under the sustain limit;
  * The defaults come from run 20261031-223924-stage1-full-1 (2026-10-31): 70 % / 0.8 held a load at about 55 % busy, so a desktop of
  * 470 MHz of work ran at 832-900 MHz and the GPU's own DDR vote at level 10 (the host vote stays at level 11, A830Dcvs does not lower
  * it: no DDR saving comes from these numbers); one saturated window from 525 MHz or more asked for the top (demand x 1.25 of 1.43 x
@@ -99,11 +99,11 @@ struct A830DcvsConfig {
     uint16_t targetBusyPermille=660;
     uint16_t upBusyPermille=760,upJump=2,upBoostPermille=1285,upMarginPermille=1030;
     uint16_t downMarginPermille=890,downWindows=2,downWindowsAfterUp=2;
-    uint32_t idleMs=120;
+    uint32_t idleMs=150;
     uint32_t wakeBoostKhz=525000,wakeBoostMs=150;
-    uint32_t touchBoostKhz=734000,touchHoldMs=650;
+    uint32_t touchBoostKhz=900000,touchHoldMs=750;
     uint16_t lateBusyPermille=500;
-    uint32_t lateHoldMs=100;
+    uint32_t lateHoldMs=200;
     uint32_t acdOffMaxKhz=734000;
     uint32_t sustainKhz=1100000;         /* the highest level a burst reaches; 0 = none (every level at once) */
     uint16_t sustainWindows=1;         /* saturated windows in a row at that level or above for one level more */

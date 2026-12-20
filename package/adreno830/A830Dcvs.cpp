@@ -369,16 +369,20 @@ void A830Dcvs::window(uint64_t now)
         ((power_->stats().ifpcCycles & 0x7FFFu) << 1) |
         ((power_->stats().entries & 0xFFFFu) << 16)) : 0u;
     __atomic_store_n(&xuanyuan_gpu_live_diag[11], powerFlags, __ATOMIC_RELAXED);
-    /* Late frame: the display missed a TE while this window was more than half busy. */
+    /* A missed TE can boost during a 120 Hz animation or a busy GPU window. */
     const uint32_t late=__atomic_load_n(&late_,__ATOMIC_RELAXED);
     if(late!=seenLate_) {
         stats_.lateFrames+=late-seenLate_;
         seenLate_=late;
-        if(busy>=220u) {
-            const uint8_t lateCap=min8(levelAtLeast(900000u),sustainLevel_);
-            if(policy_<lateCap) {
-                lateLevel_=min8(uint8_t(policy_+1u),lateCap);
-                lateUntil_=now+ms(80u);
+        const bool anim120Now = ((now < touchUntil_) ||
+            (now / 1000000ull < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED))) &&
+            __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED) >= 120u;
+        if (anim120Now || busy >= 180u) {
+            const uint8_t lateCap = min8(table_.count, sustainLevel_);
+            const uint8_t baseLvl = max8(policy_, level_);
+            if (baseLvl < lateCap || lateUntil_ <= now) {
+                lateLevel_ = min8(uint8_t(baseLvl + 2u), lateCap);
+                lateUntil_ = now + ms(config_.lateHoldMs);
                 ++stats_.lateBoosts;
             }
         }
@@ -394,7 +398,7 @@ uint8_t A830Dcvs::decide(uint64_t now,uint32_t busyPermille,bool active)
     /* Demand: the frequency that would have kept this window at the effective target busy. */
     const bool anim120=((now<touchUntil_) || (now/1000000ull<__atomic_load_n(&xyAnimActiveUntilMs,__ATOMIC_RELAXED))) &&
                        __atomic_load_n(&xyDrrCurrentHz,__ATOMIC_RELAXED)>=120u;
-    const uint32_t effTargetBusy=(anim120 && level_<levelAtLeast(900000u))?480u:config_.targetBusyPermille;
+    const uint32_t effTargetBusy = (anim120 && level_ < levelAtLeast(1100000u)) ? 400u : config_.targetBusyPermille;
     const uint64_t current=khz(level_);
     const uint64_t demand=current*busyPermille/effTargetBusy;
     uint8_t policy=policy_;
@@ -428,7 +432,7 @@ uint8_t A830Dcvs::decide(uint64_t now,uint32_t busyPermille,bool active)
         if(++down_>=needDown) {
             uint8_t target=max8(floor_,levelAtLeast(uint32_t(demand)));
             if (anim120Down) {
-                const uint32_t animFloorKhz = lastBusyPermille_<140u ? 607000u : (lastBusyPermille_<320u ? 734000u : 832000u);
+                const uint32_t animFloorKhz = lastBusyPermille_ < 140u ? 734000u : (lastBusyPermille_ < 300u ? 832000u : 967000u);
                 const uint8_t animFloor=levelAtLeast(animFloorKhz);
                 if(target<animFloor)target=animFloor;
                 if(!inTurbo && policy>target+2u)target=uint8_t(policy-2u);

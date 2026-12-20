@@ -373,6 +373,7 @@ void cpufreqGovernorThread(void *, wait_result_t)
     uint32_t seenTouches = pagani_input_touch_events;
     const uint64_t bootBoostUntil = nowMs() + 120000ull;
     uint64_t touchBoostUntil = nowMs() + 250ull;
+    uint64_t lastTouchRefillMs = 0ull;
     uint32_t touchBoosts = 0;
     unsigned winMaxBusy[kDomains] = {};
     uint64_t winBusySum[kDomains] = {};
@@ -472,17 +473,20 @@ void cpufreqGovernorThread(void *, wait_result_t)
         const uint32_t curTouches = pagani_input_touch_events;
         if (curTouches != seenTouches) {
             seenTouches = curTouches;
-            if (now >= touchBoostUntil) {
-                const int32_t touchCredit[kDomains] = {200, 250};
+            if (now >= touchBoostUntil || now >= lastTouchRefillMs + 80ull) {
+                const int32_t touchCredit[kDomains] = {600, 700};
                 for (unsigned d = 0; d < kDomains; ++d) {
-                    if (tempDeci[d] < 780) {
+                    if (tempDeci[d] < 800) {
                         if (turboCreditMs[d] < touchCredit[d])
                             turboCreditMs[d] = touchCredit[d];
+                        if (turboCreditMs[d] > 800)
+                            turboCreditMs[d] = 800;
                         turboActive[d] = true;
                     }
                 }
+                lastTouchRefillMs = now;
             }
-            touchBoostUntil = now + 750ull;
+            touchBoostUntil = now + 900ull;
             ++touchBoosts;
             native_legacy_drr_wake();
         }
@@ -490,9 +494,9 @@ void cpufreqGovernorThread(void *, wait_result_t)
         const bool curInterLoop = (now < touchBoostUntil) ||
             (now < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED));
         if (curInterLoop && !prevInteractive) {
-            const int32_t interactiveCredit[kDomains] = {250, 300};
+            const int32_t interactiveCredit[kDomains] = {450, 550};
             for (unsigned d = 0; d < kDomains; ++d) {
-                if (tempDeci[d] < 780) {
+                if (tempDeci[d] < 800) {
                     if (turboCreditMs[d] < interactiveCredit[d])
                         turboCreditMs[d] = interactiveCredit[d];
                     turboActive[d] = true;
@@ -585,10 +589,10 @@ void cpufreqGovernorThread(void *, wait_result_t)
                         turboCreditMs[0] = 0;
                         turboActive[0] = false;
                     }
-                } else if (avgB < 280u && td < 780) {
+                } else if (avgB < 280u && td < 780 && turboCreditMs[0] < 600) {
                     turboCreditMs[0] += stepMs;
-                    if (turboCreditMs[0] > 320)
-                        turboCreditMs[0] = 320;
+                    if (turboCreditMs[0] > 600)
+                        turboCreditMs[0] = 600;
                     if (turboCreditMs[0] >= 40)
                         turboActive[0] = true;
                 }
@@ -599,10 +603,10 @@ void cpufreqGovernorThread(void *, wait_result_t)
                         turboCreditMs[1] = 0;
                         turboActive[1] = false;
                     }
-                } else if (busy < 460u && td < 780) {
+                } else if (busy < 460u && td < 780 && turboCreditMs[1] < 600) {
                     turboCreditMs[1] += stepMs;
-                    if (turboCreditMs[1] > 320)
-                        turboCreditMs[1] = 320;
+                    if (turboCreditMs[1] > 600)
+                        turboCreditMs[1] = 600;
                     if (turboCreditMs[1] >= 40)
                         turboActive[1] = true;
                 }
@@ -614,32 +618,27 @@ void cpufreqGovernorThread(void *, wait_result_t)
                     // Instant Race-to-Idle drop straight to 384 MHz!
                     wantIdx = 0u;
                 } else if (interactive) {
-                    if (((avgB >= 340u && busy >= 840u) || (busy >= 900u && avgB >= 200u)) && turboActive[0]) {
+                    if (((avgB >= 300u && busy >= 780u) || busy >= 750u) && turboActive[0]) {
                         // Genuine heavy foreground burst (multi-core or single-thread 120Hz stall): credit-limited peak up to 3.53 GHz.
                         const uint64_t boostKhz = static_cast<uint64_t>(curKhz) * 1600ull / 1000ull;
                         wantIdx = idxAtLeastKhz(st, boostKhz > 2918400u ? boostKhz : 2918400u);
                     } else {
-                        // Cool 6-core E-cluster cruise: 1152 - 2227 MHz (lifts single-thread 120Hz frames like multi_open_notes)
-                        const unsigned effBusy = (avgB >= 240u) ? busy : ((avgB * 3u > 1000u) ? 1000u : (avgB * 3u));
+                        const unsigned effBusy = (busy >= 500u) ? busy :
+                            ((avgB >= 240u) ? busy : ((avgB * 3u > 1000u) ? 1000u : (avgB * 3u)));
                         wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * effBusy / 820ull);
-                        if (busy >= 820u && avgB >= 220u) {
-                            const unsigned hiIdx = idxAtMostKhz(st, 2227200u);
-                            if (wantIdx < hiIdx)
-                                wantIdx = hiIdx;
-                        } else if (busy >= 600u && avgB >= 200u) {
-                            const unsigned midIdx = idxAtMostKhz(st, 1785600u);
-                            if (wantIdx < midIdx)
-                                wantIdx = midIdx;
-                        } else if (avgB >= 220u && busy >= 480u) {
-                            const unsigned midIdx = idxAtMostKhz(st, 1363200u);
-                            if (wantIdx < midIdx)
-                                wantIdx = midIdx;
-                        } else if (effBusy >= 420u) {
-                            const unsigned lowIdx = idxAtMostKhz(st, 1152000u);
-                            if (wantIdx < lowIdx)
-                                wantIdx = lowIdx;
+                        uint32_t floorKhz = (effBusy >= 420u) ? 1363200u : 0u;
+                        uint32_t capKhz = 1555200u;
+                        if (busy >= 700u) {
+                            floorKhz = 2534400u;
+                            capKhz = turboActive[0] ? 2918400u : floorKhz;
+                        } else if (busy >= 500u) {
+                            floorKhz = capKhz = 2227200u;
+                        } else if (busy >= 320u) {
+                            floorKhz = capKhz = 1785600u;
                         }
-                        const uint32_t capKhz = (busy >= 820u && avgB >= 220u) ? 2227200u : ((busy >= 600u && avgB >= 200u) ? 1785600u : ((avgB >= 220u) ? 1363200u : 1152000u));
+                        const unsigned cruiseFloor = idxAtLeastKhz(st, floorKhz);
+                        if (wantIdx < cruiseFloor)
+                            wantIdx = cruiseFloor;
                         const unsigned cruiseCap = idxAtMostKhz(st, capKhz);
                         if (wantIdx > cruiseCap)
                             wantIdx = cruiseCap;
@@ -663,31 +662,26 @@ void cpufreqGovernorThread(void *, wait_result_t)
                     // Instant Race-to-Idle drop straight to 1017.6 MHz!
                     wantIdx = 0u;
                 } else if (interactive) {
-                    if (busy >= 780u && turboActive[1]) {
+                    if (busy >= 650u && turboActive[1]) {
                         // Heavy Prime burst: credit-limited peak up to 4.32 GHz.
                         const uint64_t boostKhz = static_cast<uint64_t>(curKhz) * 1600ull / 1000ull;
                         wantIdx = idxAtLeastKhz(st, boostKhz > 3513600u ? boostKhz : 3513600u);
                     } else {
                         wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * busy / 760ull);
-                        if (busy >= 680u) {
-                            const unsigned hiIdx = idxAtMostKhz(st, 2841600u);
-                            if (wantIdx < hiIdx)
-                                wantIdx = hiIdx;
-                        } else if (busy >= 380u) {
-                            const unsigned hiIdx = idxAtMostKhz(st, 2438400u);
-                            if (wantIdx < hiIdx)
-                                wantIdx = hiIdx;
-                        } else if (busy >= 60u && animActive && drrHz >= 120u) {
-                            const unsigned animIdx = idxAtMostKhz(st, 1689600u);
-                            if (wantIdx < animIdx)
-                                wantIdx = animIdx;
-                        } else if (busy >= 300u) {
-                            const unsigned midIdx = idxAtMostKhz(st, 1593600u);
-                            if (wantIdx < midIdx)
-                                wantIdx = midIdx;
-                        }
+                        uint32_t floorKhz = 0u;
+                        if (busy >= 550u)
+                            floorKhz = 3129600u;
+                        else if (busy >= 400u)
+                            floorKhz = 2841600u;
+                        else if (busy >= 260u)
+                            floorKhz = 2438400u;
+                        else if (busy >= 60u && animActive && drrHz >= 120u)
+                            floorKhz = 2035200u;
+                        const unsigned cruiseFloor = idxAtLeastKhz(st, floorKhz);
+                        if (wantIdx < cruiseFloor)
+                            wantIdx = cruiseFloor;
                         if (!turboActive[1]) {
-                            const uint32_t d1CapKhz = (busy >= 680u) ? 2841600u : 2438400u;
+                            const uint32_t d1CapKhz = (busy >= 550u) ? 3129600u : 2841600u;
                             const unsigned cruiseCap = idxAtMostKhz(st, d1CapKhz);
                             if (wantIdx > cruiseCap)
                                 wantIdx = cruiseCap;
@@ -707,7 +701,7 @@ void cpufreqGovernorThread(void *, wait_result_t)
             }
 
             if (freshTouch) {
-                const unsigned touchFloor = idxAtLeastKhz(st, (d == 0u) ? 1555200u : 2438400u);
+                const unsigned touchFloor = idxAtLeastKhz(st, (d == 0u) ? 2035200u : 2841600u);
                 if (wantIdx < touchFloor)
                     wantIdx = touchFloor;
             }

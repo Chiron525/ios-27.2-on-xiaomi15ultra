@@ -2,7 +2,7 @@
 
 Native arm64e **iOS 27.2 (`24B119`, `iPhone19,7`)** board support repository for the **Xiaomi 15 Ultra (`xuanyuan`, Snapdragon 8 Elite / SM8750, Adreno 830)**, structured according to the official [UniXNU](https://github.com/UniXNU/UniXNU) device-repository specification.
 
-> [简体中文 README](README.md) · [Gold Baseline Handoff (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [Progress (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [简体中文 README](README.md) · [Gold Baseline Handoff (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [Previous Baseline (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [Progress (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ## Compliance Notice
 
@@ -10,14 +10,14 @@ Following [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CO
 - **Zero proprietary binaries**: No Apple IPSWs, kernelcaches, DMGs, trust caches, Data seeds, ESP `.img` files, or Qualcomm/Xiaomi vendor firmware blobs are committed. Required local inputs are documented in [`proprietary-files.txt`](proprietary-files.txt).
 - **Zero PII**: No IMEI, IMSI, ICCID, phone numbers, MAC addresses, Wi-Fi credentials, serial numbers, or personal GPS coordinates are stored anywhere in this repository.
 
-## Hardware Status Summary (Clean-Install Verified, Boot 380–389 Gold Baseline)
+## Hardware Status Summary (Clean-Install Verified, Boot 394 Wave 80 Gold Baseline)
 
 | Subsystem | Status | Notes |
 | --- | :---: | --- |
-| XNU 12377 (`24B119`) + 8-core Oryon SMP | ✅ Working | T8160 PAUTH_LR page rewrite + fast EL0 CSSC handler; `42/42` kernel `FP_ARITH=0` |
-| UFS 4.0 Storage + APFS (`DadaUfs`) | ✅ Working | Native SMMU UFS read-only root + persistent Data overlay, `lun5_phys_wr=0`, upstream PR #403 swap-in I/O tier boost |
-| Adreno 830 GPU + Metal (`AdrenoMetal`/Turnip) | ✅ Working | Dual GPU binaries `CSSC=0`; **Wave 79c iOS shared system shader cache live (`1,288` files / `9.07 MB` via read-only bindfs)**; Poster admission cap (`MOUNT_FAIL=0, slot_ref=0, BO_FAIL=0`); **100.40 FPS PvZ** |
-| Display (120Hz LTPO + Backlight + DRR) | ✅ Working | 120Hz async scanout (**`108.42 / 116.15 / 110.84 FPS`** animation suite, cold App Library swipe `120.26 FPS` 0 hitches), hardware backlight, `drr_panel_fail=0` |
+| XNU 12377 (`24B119`) + 12 GiB RAM + 8-core Oryon SMP | ✅ Working | **Wave 80 unlocked `12.000 GiB` physical RAM** (ESP-resident 16 GiB `DarwinBoot.efi` + 40-page 4K bootstrap tables + 12 GiB `!ARM_LARGE_MEMORY` KVA budget; `1,011 MiB` multi-app free RAM = 13.8×, `100.6s` clean boot); T8160 PAUTH_LR + EL0 CSSC; `FP_ARITH=0` |
+| UFS 4.0 Storage + APFS (`DadaUfs`) | ✅ Working | Native SMMU UFS read-only root + persistent Data overlay, `lun5_phys_wr=0`, PR #403 swap-in I/O boost; **Wave 80 UFS cache expanded to `1,536 MiB` SystemOS + `384 MiB` OS (`afail=0`), cutting decompression time `-43.6%` (`116.9s -> 65.9s`)** |
+| Adreno 830 GPU + Metal (`AdrenoMetal`/Turnip) | ✅ Working | Dual GPU binaries `CSSC=0`; **Wave 80 GPU VRAM pool expanded to `2,048 MiB` (`2.0 GiB`) with `fell_back=0` and `1,671 MiB` real peak VRAM**; shared system shader cache (`1,317` files / `9.43 MB`); Poster admission cap (`MOUNT_FAIL=0, slot_ref=0, BO_FAIL=0`) |
+| Display (120Hz LTPO + Interruptible Animations + DRR) | ✅ Working | Monotonic 120Hz keepalive (`xyExtendAnimUntil` + lock-free `native_legacy_drr_wake`); **29-phase `anim_bench` avg `108.64–108.77 FPS` (`27/29 >=95 FPS`, `multi_exit_photos 101.90 FPS`, `exit_1 108.25 FPS`, `warm_open_2 120.28 FPS`); 4-phase mid-flight `wave80_interrupt_bench` avg `102.95 FPS` (`7.89 ms` max fence)**, `drr_panel_fail=0` |
 | Touch (Synaptics S3910) & Physical Buttons | ✅ Working | Multi-touch + PMIC PON power/volume HID |
 | Wi-Fi (WCN7880 / Peach) + AWDL | ✅ Working | 2.4/5 GHz STA + concurrent AWDL (21/21 snapshots) |
 | Bluetooth (Ganges UART) | ✅ Working | Firmware boot, scan/discovery, AWDL coexistence |

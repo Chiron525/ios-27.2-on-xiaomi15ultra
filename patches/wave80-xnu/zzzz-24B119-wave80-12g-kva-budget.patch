@@ -1,0 +1,62 @@
+--- a/osfmk/vm/vm_compressor.c
++++ b/osfmk/vm/vm_compressor.c
+@@ -863,7 +863,13 @@
+ 	}
+ 
+ 	if (vm_compression_limit == 0) {
++#if defined(__arm64__) && !defined(ARM_LARGE_MEMORY)
++		/* Keep default 4 KiB !ARM_LARGE_MEMORY compressor VA bounded to 4 GiB
++		 * so >8 GiB RAM leaves abundant shared I/O KVA in kernel_map. */
++		compressor_pool_size = (max_mem > (4ULL << 30)) ? (4ULL << 30) : max_mem;
++#else
+ 		compressor_pool_size = max_mem;
++#endif
+ 	}
+ 
+ #if XNU_TARGET_OS_WATCH
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -173,9 +173,9 @@
+ #else
+ #define ZONE_MAP_MAX            (8ULL << 30)
+ #if defined(__arm64__) && !defined(ARM_LARGE_MEMORY)
+-/* Reserve kernel VA for shared I/O and bindfs UPL mappings on the small 4 KiB
+- * layout without changing the zone wired-memory limit (ZONE_MAP_MAX = 8 GiB). */
+-#define ZONE_MAP_VA_SIZE        (16ULL << 30)
++/* Reserve 12 GiB of zone VA on 4 KiB !ARM_LARGE_MEMORY, leaving kernel VA for
++ * shared I/O and bindfs UPL mappings. ZONE_MAP_MAX remains 8 GiB. */
++#define ZONE_MAP_VA_SIZE        (12ULL << 30)
+ #else
+ #define ZONE_MAP_VA_SIZE        (24ULL << 30)
+ #endif
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -3107,8 +3107,15 @@
+ 	 * these sizes to page size, and we need to make sure we never
+ 	 * exceed the remaining allocable space we divided.
+ 	 */
++#if defined(__arm64__) && !defined(ARM_LARGE_MEMORY)
++	/* Favor shared I/O data KVA (5/8 shared, 3/8 private) on 4 KiB !ARM_LARGE_MEMORY
++	 * to host the 2 GiB GPU pool, 1.5+ GiB UFS cache, IOSurface, and bindfs UPLs. */
++	shared_data_range_size = trunc_page((data_range_size * 5) / 8);
++	data_range_size = trunc_page(data_range_size - shared_data_range_size);
++#else
+ 	shared_data_range_size = data_range_size =
+ 	    trunc_page(data_range_size / 2);
++#endif
+ 
+ 	/* Less any necessary allocation padding... */
+ 	data_range_size = kmem_allocation_to_claim_size(data_range_size);
+--- a/osfmk/conf/Makefile.arm64
++++ b/osfmk/conf/Makefile.arm64
+@@ -43,5 +43,10 @@
+ lz4.o_CFLAGS_ADD += -fbuiltin -O3
+ vfp_state_test.o_CFLAGS_ADD += -mno-implicit-float
++arm_vm_init.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++pmap.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++zalloc.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++vm_kern.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++vm_compressor.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ 
+ 
+ ######################################################################

@@ -2,7 +2,7 @@
 
 在 **Xiaomi 15 Ultra（代号 `xuanyuan`，Snapdragon 8 Elite / SM8750，Adreno 830）** 上基于 [UniXNU](https://github.com/UniXNU/UniXNU) 架构原生引导并运行 **arm64e iOS 27.2（`24B119` / `iPhone19,7`）** 的开源设备支持仓库。
 
-> [English README](README_EN.md) · [金牌基线交接文档 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [English README](README_EN.md) · [金牌基线交接文档 (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [前序基线 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ---
 
@@ -17,14 +17,14 @@
 
 ## 硬件与子系统实测状态总览
 
-以下状态均基于小米 15 Ultra 真机 **1-shot `boot_b` 清洁安装（`--wipe-data`）** 实测验证（金牌基线 **Boot 388 / 389**，含 **Wave 78 双/三频 GNSS** 与 **Wave 79c 共享系统着色器缓存 + 冷启动优化** 全量实测）：
+以下状态均基于小米 15 Ultra 真机 **1-shot `boot_b` 清洁安装（`--wipe-data`）** 实测验证（最新金牌基线 **Boot 394 / Wave 80**：**12.000 GiB RAM + 2,048 MiB GPU 显存池 + 1,536 MiB UFS 缓存 + 120Hz 软件打断动画流畅度**，累计继承 **Wave 78 双/三频 GNSS** 与 **Wave 79c 共享系统着色器缓存**）：
 
 | 子系统 | 硬件 / 协议 | 状态 | 实测关键指标与说明 |
 | --- | --- | :---: | --- |
-| **内核与 ISA 兼容** | SM8750 Oryon + XNU 12377 (`24B119`) | ✅ 已打通 | 8 核 SMP、T8160 PAUTH_LR 页级重写 + CSSC 快速 EL0 模拟；全量内核 `FP_ARITH=0`（42/42） |
-| **存储（UFS + APFS）** | SM8750 UFS 4.0 + SMMU (`DadaUfs`) | ✅ 已打通 | 原生 UFS 只读系统卷 + 持久化 Data 覆盖层、`lun5_phys_wr=0`、含上游 PR #403 Swap-in I/O 提权 |
-| **GPU 与 Metal** | Adreno 830 (`Adreno830` + `AdrenoMetal` / Turnip) | ✅ 已打通 | 硬件加速桌面 / 应用 / 游戏；双 GPU 二进制 `CSSC=0`；**Wave 79c iOS 共享系统着色器缓存实机激活（`1,288` 文件 / `9.07 MB`，`/System/Library/Extensions/NativeAdrenoMetal.cache` 只读共享）**；Poster 扩展准入保护实现 **`MOUNT_FAIL=0 / slot_ref=0 / BO_FAIL=0`**，**PvZ `100.40 FPS`** |
-| **显示与 120Hz 高刷** | MIPI DSI LTPO + 背光 + DRR | ✅ 已打通 | 120Hz 异步送显、29 项动画基准 **`108.42 / 116.15 / 110.84 FPS`**（冷开 App 资源库 `103.53 FPS`、首滑 `120.26 FPS` 零卡顿）、硬件背光亮度调节正常、`drr_panel_fail=0` |
+| **内核、内存与 ISA 兼容** | SM8750 Oryon + XNU 12377 (`24B119`) | ✅ 已打通 | 8 核 SMP、T8160 PAUTH_LR + CSSC 快速 EL0 模拟；**Wave 80 解锁 `12.000 GiB` 物理内存**（ESP 驻留 16 GiB `DarwinBoot.efi` + 40 页引导页表 + 12 GiB `!ARM_LARGE_MEMORY` KVA 预算重分配，多 App 空闲内存 `1,011 MiB` = 13.8×，clean boot `100.6s`）；全量内核 `FP_ARITH=0` |
+| **存储（UFS + APFS）** | SM8750 UFS 4.0 + SMMU (`DadaUfs`) | ✅ 已打通 | 原生 UFS 只读系统卷 + Data 覆盖层、`lun5_phys_wr=0`、PR #403 Swap-in I/O 提权；**Wave 80 UFS 缓存扩至 `1,536 MiB` SystemOS + `384 MiB` OS（`afail=0`），解压总耗时骤降 `-43.6%`（`116.9s → 65.9s`）** |
+| **GPU 与 Metal** | Adreno 830 (`Adreno830` + `AdrenoMetal` / Turnip) | ✅ 已打通 | 双 GPU 二进制 `CSSC=0`；**Wave 80 显存池扩至 `2,048 MiB`（`2.0 GiB`），`fell_back=0` 零回退，真实峰值显存 `1,671 MiB`**；共享系统着色器缓存 `1,317` 文件 / `9.43 MB`；Poster 准入保护实现 `MOUNT_FAIL=0 / slot_ref=0 / BO_FAIL=0` |
+| **显示与 120Hz 打断动画** | MIPI DSI LTPO + 背光 + DRR | ✅ 已打通 | 120Hz 异步单调保活（`xyExtendAnimUntil` + 无锁 `native_legacy_drr_wake`）；**29 项 `anim_bench` 平均 `108.64–108.77 FPS`（`27/29 ≥95 FPS`，`multi_exit_photos 101.90 FPS`、`exit_1 108.25 FPS`、`warm_open_2 120.28 FPS`）；新增 4 项飞行中打断压测 `wave80_interrupt_bench` 均 `102.95 FPS`（最大围栏 `7.89 ms`）**、`drr_panel_fail=0` |
 | **触摸与实体按键** | Synaptics S3910 SPI/GPI + PMIC PON | ✅ 已打通 | 多点触控、电源/音量键 HID 事件、锁屏/唤醒正常 |
 | **Wi-Fi 与 AWDL** | Qualcomm WCN7880 / Peach (`Ath12kWifi`) | ✅ 已打通 | 2.4G / 5GHz STA、Safari 联网、AWDL/隔空投送并发 21/21 快照稳定 |
 | **蓝牙** | Qualcomm Ganges UART (`QcaBluetooth`) | ✅ 已打通 | 蓝牙固件加载、扫描与发现正常（与 AWDL 共存） |
@@ -62,7 +62,9 @@ ios-27.2-on-xiaomi15ultra/
 ├── patches/
 │   ├── xnu-12377/                   # 设备级 XNU 补丁
 │   ├── os-ios-27.2-24B119/          # iOS 27.2 (24B119) 专属 XNU 补丁（T8160/PAUTH/CSSC/AppSync/GPU 等）
-│   ├── wave79-xnu/                  # Wave 79 新增 XNU 补丁（iOS 共享着色器缓存只读挂载 + 上游 PR #403 Swap-in I/O 提权）
+│   ├── wave79-xnu/                  # Wave 79 XNU 补丁（iOS 共享着色器缓存只读挂载 + 上游 PR #403 Swap-in I/O 提权）
+│   ├── wave80-xnu/                  # Wave 80 XNU 补丁（40 页 4K 引导页表支持 16 GiB + 12 GiB KVA 预算重分配）
+│   ├── wave80-darwinboot/           # Wave 80 ESP 驻留 16 GiB DarwinBoot.efi 源码（WindowSize.h + DarwinBoot.c）
 │   └── adreno-metal/                # Wave 79 AdrenoMetal iOS 共享系统着色器缓存补丁
 ├── userland/
 │   ├── gnssd/                       # xuanyuan-gnssd（CoreLocation / QMI_LOC 桥接守护进程）

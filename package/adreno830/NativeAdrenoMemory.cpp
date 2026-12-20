@@ -33,7 +33,7 @@ extern "C" {volatile uint32_t native_adreno_pool_wc;}   /* [0] pool MiB, [1] BOs
 extern "C" {volatile uint32_t native_adreno_pool_shape[6];}
 namespace {
 /* Each slab with L live BOs leaves at most L + 1 free extents. Reserve enough table slots for every release. */
-enum : unsigned {PoolMaxSlabs=6,PoolExtentCapacity=16384};
+enum : unsigned {PoolMaxSlabs=16,PoolExtentCapacity=32768};
 struct PoolExtent {uint32_t page,pages,slab;};
 struct PoolSlab {
     IOBufferMemoryDescriptor *descriptor;
@@ -215,7 +215,7 @@ IOReturn NativeAdrenoMemory::reservePoolBestEffort(unsigned bits,uint32_t mib,ui
             return status==kIOReturnSuccess;
         };
         if(!trySlab(mib)) {
-            static constexpr uint32_t steps[]={512,384,256,192,128,64};
+            static constexpr uint32_t steps[]={1024,512,384,256,192,128,64};
             uint32_t remaining=mib;
             while(remaining>=min_mib && pool.slab_count<PoolMaxSlabs) {
                 /* The remainder is the largest candidate. The first round already tried it. */
