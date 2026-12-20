@@ -1,0 +1,65 @@
+diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
+index edac75b..a819090 100644
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -73,6 +73,7 @@
+  */
+ 
+ #include <sys/param.h>
++#include <pexpert/pexpert.h>
+ #include <sys/systm.h>
+ #include <sys/filedesc.h>
+ #include <sys/ioctl.h>
+@@ -673,6 +674,43 @@ writev_internal(struct proc *p, int fd, uio_t uio, int flags,
+ 	return error;
+ }
+ 
++/*
++ * XUANYUAN: capture what launchd children write to their standard output/error. The iPad boot
++ * progress UI is drawn by backboardd and the reason a daemon stops before the first UI frame is
++ * only visible on its stderr; route the first 600 such writes into the kernel message ring (which
++ * the persistent boot log records) when boot arg xy-userlog=1 is present.
++ */
++static void
++xuanyuan_userlog_write(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte)
++{
++	static int userlog_enabled = -1;
++	static unsigned userlog_count;
++	char copybuf[152];
++
++	if (userlog_enabled < 0) {
++		unsigned value = 0;
++		userlog_enabled = PE_parse_boot_argn("xy-userlog", &value, sizeof(value)) && value != 0;
++	}
++	if (!userlog_enabled || fd < 0 || fd > 2 || nbyte == 0) {
++		return;
++	}
++	if (__atomic_load_n(&userlog_count, __ATOMIC_RELAXED) >= 600u) {
++		return;
++	}
++	user_size_t len = nbyte > sizeof(copybuf) - 1 ? sizeof(copybuf) - 1 : nbyte;
++	if (copyin(buf, copybuf, len) != 0) {
++		return;
++	}
++	copybuf[len] = 0;
++	for (user_size_t i = 0; i < len; ++i) {
++		if (copybuf[i] == '\n' || copybuf[i] == '\r' || copybuf[i] == '\t') {
++			copybuf[i] = ' ';
++		}
++	}
++	__atomic_add_fetch(&userlog_count, 1u, __ATOMIC_RELAXED);
++	kprintf("XYUSER pid=%d fd=%d %s: %.120s\n", proc_getpid(p), fd, p->p_comm, copybuf);
++}
++
+ int
+ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+     off_t offset, int flags, guardid_t *puguard, user_ssize_t *retval)
+@@ -681,6 +719,8 @@ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
+ 	uio_t uio;
+ 	int spacetype = IS_64BIT_PROCESS(p) ? UIO_USERSPACE64 : UIO_USERSPACE32;
+ 
++	xuanyuan_userlog_write(p, fd, buf, nbyte);
++
+ 	if (nbyte > INT_MAX) {
+ 		*retval = 0;
+ 		return EINVAL;

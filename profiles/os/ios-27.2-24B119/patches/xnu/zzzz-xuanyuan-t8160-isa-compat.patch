@@ -1,0 +1,533 @@
+diff --git a/bsd/dev/arm/kern_machdep.c b/bsd/dev/arm/kern_machdep.c
+index 58769e0..5f763a7 100644
+--- a/bsd/dev/arm/kern_machdep.c
++++ b/bsd/dev/arm/kern_machdep.c
+@@ -95,7 +95,10 @@ ml_grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype, cpu_subtype_t ex
+ 			break;
+ 
+ 		case CPU_SUBTYPE_ARM64E:
++		case CPU_SUBTYPE_ARM64E_X1:
+ 			switch (execsubtype) {
++			case CPU_SUBTYPE_ARM64E_X1:
++				return grade_arm64e_binary(execfeatures) ? grade_arm64e_binary(execfeatures) + 1 : 0;
+ 			case CPU_SUBTYPE_ARM64E:
+ 				return grade_arm64e_binary(execfeatures);
+ 			case CPU_SUBTYPE_ARM64_V8:
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 8dec3ad..e1d10e6 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -1043,7 +1043,7 @@ static inline bool
+ arm64_cpusubtype_uses_ptrauth(cpu_subtype_t cpusubtype)
+ {
+ 	int ptrauth_abi_version = (int)CPU_SUBTYPE_ARM64_PTR_AUTH_VERSION(cpusubtype);
+-	return (cpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E &&
++	return CPU_SUBTYPE_IS_ARM64E(cpusubtype) &&
+ 	       (ptrauth_abi_version >= CPU_SUBTYPE_ARM64_PTR_AUTHV0_VERSION &&
+ 	       ptrauth_abi_version <= CPU_SUBTYPE_ARM64_PTR_AUTH_MAX_PREFERRED_VERSION);
+ }
+@@ -2225,7 +2225,7 @@ grade:
+ 	}
+ 
+ #if __has_feature(ptrauth_calls) && defined(XNU_TARGET_OS_OSX)
+-	if ((imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E &&
++	if (!CPU_SUBTYPE_IS_ARM64E(imgp->ip_origcpusubtype) &&
+ 	    imgp->ip_origcputype == CPU_TYPE_ARM64 &&
+ 	    load_result.platform_binary &&
+ 	    (imgp->ip_flags & IMGPF_DRIVER) != 0) {
+@@ -7137,7 +7137,7 @@ extern uint64_t dyld_flags;
+ static inline bool
+ is_arm64e_running_as_arm64(const struct image_params *imgp)
+ {
+-	return (imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E &&
++	return CPU_SUBTYPE_IS_ARM64E(imgp->ip_origcpusubtype) &&
+ 	       (imgp->ip_flags & IMGPF_NOJOP);
+ }
+ #endif /* __has_feature(ptrauth_calls) */
+diff --git a/bsd/kern/mach_loader.c b/bsd/kern/mach_loader.c
+index 18cc33d..adc579d 100644
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -3692,7 +3692,7 @@ load_rosetta(
+ 				result->csflags &= ~CS_NO_UNTRUSTED_HELPERS;
+ 			}
+ 
+-			if ((header->cpusubtype & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E) {
++			if (!CPU_SUBTYPE_IS_ARM64E(header->cpusubtype)) {
+ 				imgp->ip_flags |= IMGPF_NOJOP;
+ 			}
+ 		}
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+index 5aba177..81f907f 100644
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -6325,6 +6325,91 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE, cs_text_fixup_init);
+  * Applies the fixups that fall in this validated page of vp. kva is a writable kernel address of the page. Returns the
+  * number of fixups written, so the caller makes the instruction cache coherent.
+  */
++
++uint64_t xy_t8160_exec_pages;
++uint64_t xy_t8160_pauth_rewrites;
++uint64_t xy_t8160_cpa_rewrites;
++
++/*
++ * Rewrite T8160 ARMv9.5-A FEAT_PAuth_LR and FEAT_CPA instructions in an
++ * executable page to 1-to-1 ARMv8.7 arm64e equivalents after code-signature
++ * validation succeeds and before mapping RX into EL0. Idempotent.
++ */
++uint32_t
++xuanyuan_rewrite_t8160_exec_page(void *kva)
++{
++	uint32_t *words = (uint32_t *)kva;
++	uint32_t pauth_cnt = 0;
++	uint32_t cpa_cnt = 0;
++
++	for (uint32_t i = 0; i < (PAGE_SIZE / sizeof(uint32_t)); i++) {
++		uint32_t w = words[i];
++		uint32_t nw = w;
++		if (w == 0xdac1a7feu) {
++			nw = 0xd503237fu; /* pacibsppc -> pacibsp */
++			pauth_cnt++;
++		} else if (w == 0xdac1a3feu) {
++			nw = 0xd503233fu; /* paciasppc -> paciasp */
++			pauth_cnt++;
++		} else if ((w & 0xffe0001fu) == 0x5520001fu) {
++			nw = 0xd65f0fffu; /* retabsppc #imm -> retab */
++			pauth_cnt++;
++		} else if ((w & 0xffe0001fu) == 0x5500001fu) {
++			nw = 0xd65f0bffu; /* retaasppc #imm -> retaa */
++			pauth_cnt++;
++		} else if ((w & 0xffe0001fu) == 0xf3a0001fu) {
++			nw = 0xd50323ffu; /* autibsppc #imm -> autibsp */
++			pauth_cnt++;
++		} else if ((w & 0xffe0001fu) == 0xf380001fu) {
++			nw = 0xd50323bfu; /* autiasppc #imm -> autiasp */
++			pauth_cnt++;
++		} else if ((w & 0xffe0e000u) == 0x9a002000u) {
++			uint32_t imm3 = (w >> 10) & 7u;
++			uint32_t rd = w & 31u;
++			uint32_t rn = (w >> 5) & 31u;
++			if (rd == 31u || rn == 31u) {
++				if (imm3 <= 4u) {
++					nw = (w & 0x001f1fffu) | 0x8b206000u; /* add Xd|SP, Xn|SP, Xm, uxtx #imm3 */
++					cpa_cnt++;
++				}
++			} else {
++				nw = (w & 0x001f1fffu) | 0x8b000000u; /* add Xd, Xn, Xm, lsl #imm3 */
++				cpa_cnt++;
++			}
++		} else if ((w & 0xffe0e000u) == 0xda002000u) {
++			uint32_t imm3 = (w >> 10) & 7u;
++			uint32_t rd = w & 31u;
++			uint32_t rn = (w >> 5) & 31u;
++			if (rd == 31u || rn == 31u) {
++				if (imm3 <= 4u) {
++					nw = (w & 0x001f1fffu) | 0xcb206000u; /* sub Xd|SP, Xn|SP, Xm, uxtx #imm3 */
++					cpa_cnt++;
++				}
++			} else {
++				nw = (w & 0x001f1fffu) | 0xcb000000u; /* sub Xd, Xn, Xm, lsl #imm3 */
++				cpa_cnt++;
++			}
++		} else if ((w & 0xffe00000u) == 0x9b600000u) {
++			nw = w & ~0x00600000u; /* maddpt / msubpt -> madd / msub */
++			cpa_cnt++;
++		}
++		if (nw != w) {
++			words[i] = nw;
++		}
++	}
++	uint32_t total = pauth_cnt + cpa_cnt;
++	if (total != 0) {
++		uint64_t pages = os_atomic_inc(&xy_t8160_exec_pages, relaxed);
++		uint64_t pa = os_atomic_add(&xy_t8160_pauth_rewrites, pauth_cnt, relaxed);
++		uint64_t cp = os_atomic_add(&xy_t8160_cpa_rewrites, cpa_cnt, relaxed);
++		if (pages == 1 || pages == 16 || pages == 256 || pages == 2048 || pages == 8192) {
++			printf("XGPU T8160ISA pages=%llu pauth=%llu cpa=%llu\n",
++			    (unsigned long long)pages, (unsigned long long)pa, (unsigned long long)cp);
++		}
++	}
++	return total;
++}
++
+ uint32_t
+ cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva)
+ {
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index 5901354..528facf 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -733,7 +733,7 @@ cpu_init(void)
+ 			cdp->cpu_subtype = CPU_SUBTYPE_ARM64_V8;
+ 			break;
+ 		case CPU_ARCH_ARMv8E:
+-			cdp->cpu_subtype = CPU_SUBTYPE_ARM64E;
++			cdp->cpu_subtype = CPU_SUBTYPE_ARM64E_X1;
+ 			break;
+ 		default:
+ 			//cdp->cpu_subtype = CPU_SUBTYPE_ARM64_ALL;
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index e607a13..4cb751f 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -666,6 +666,246 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+ 	    state->pc, state->cpsr, state->esr, state->far);
+ }
+ 
++
++uint64_t xy_cssc_el1_hits;
++uint64_t xy_cssc_el0_hits;
++uint64_t xy_cpa_trap_hits;
++uint64_t xy_pauth_lr_trap_hits;
++
++static inline uint64_t
++xy_t8160_get_reg(const arm_saved_state_t *state, unsigned r, bool sp_is_31)
++{
++	if (r < 29u) {
++		return get_saved_state_reg(state, r);
++	}
++	if (r == 29u) {
++		return get_saved_state_fp(state);
++	}
++	if (r == 30u) {
++		return get_saved_state_lr(state);
++	}
++	return sp_is_31 ? get_saved_state_sp(state) : 0ull;
++}
++
++static inline void
++xy_t8160_set_reg(arm_saved_state_t *state, unsigned r, uint64_t val, bool sp_is_31, bool is_user)
++{
++	if (r < 29u) {
++		if (is_user) {
++			set_user_saved_state_reg(state, r, (register_t)val);
++		} else {
++#if HAS_SET_SAVED_STATE_REG
++			set_saved_state_reg(state, r, (register_t)val);
++#elif HAS_APPLE_PAC
++			if (r == 16u) {
++				MANIPULATE_SIGNED_THREAD_STATE(state,
++				    "mov\tx4, %[value]\n"
++				    "str\tx4, [x0, %[SS64_X16]]\n",
++				    [value] "r"(val));
++			} else if (r == 17u) {
++				MANIPULATE_SIGNED_THREAD_STATE(state,
++				    "mov\tx5, %[value]\n"
++				    "str\tx5, [x0, %[SS64_X17]]\n",
++				    [value] "r"(val),
++				    [SS64_X17] "i"(ss64_offsetof(x[17])));
++			} else {
++				saved_state64(state)->x[r] = val;
++			}
++#else
++			saved_state64(state)->x[r] = val;
++#endif
++		}
++		return;
++	}
++	if (r == 29u) {
++		set_saved_state_fp(state, (register_t)val);
++		return;
++	}
++	if (r == 30u) {
++		if (is_user) {
++			set_user_saved_state_lr(state, (register_t)val);
++		} else {
++#if HAS_SET_SAVED_STATE_LR
++			set_saved_state_lr(state, (register_t)val);
++#elif HAS_APPLE_PAC
++			MANIPULATE_SIGNED_THREAD_STATE(state,
++			    "mov\tx3, %[lr]\n"
++			    "str\tx3, [x0, %[SS64_LR]]\n",
++			    [lr] "r"(val));
++#else
++			saved_state64(state)->lr = val;
++#endif
++		}
++		return;
++	}
++	if (sp_is_31) {
++		set_saved_state_sp(state, (register_t)val);
++	}
++}
++
++static inline void
++xy_t8160_advance_pc(arm_saved_state_t *state, bool is_user)
++{
++	if (is_user) {
++		add_user_saved_state_pc(state, 4);
++	} else {
++#if HAS_ADD_SAVED_STATE_PC
++		add_saved_state_pc(state, 4);
++#elif HAS_APPLE_PAC
++		MANIPULATE_SIGNED_THREAD_STATE(state,
++		    "add\tx1, x1, #4\n"
++		    "str\tx1, [x0, %[SS64_PC]]\n");
++#else
++		saved_state64(state)->pc += 4;
++#endif
++	}
++}
++
++static bool
++xy_emulate_t8160_undef(arm_saved_state_t *state, uint32_t instr, bool is_user)
++{
++	if (!is_saved_state64(state)) {
++		return false;
++	}
++
++	uint32_t sf = instr >> 31;
++	uint32_t rd = instr & 31u;
++	uint32_t rn = (instr >> 5) & 31u;
++	uint64_t res = 0;
++	bool is_cssc = false;
++	bool is_cpa = false;
++	bool rd_is_sp = false;
++
++	if ((instr & 0x7ff00000u) == 0x11c00000u) {
++		uint32_t opc = (instr >> 18) & 3u;
++		uint32_t imm8 = (instr >> 10) & 0xffu;
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			if (opc == 0u || opc == 2u) {
++				int32_t sa = (int32_t)(uint32_t)a;
++				int32_t sb = (int32_t)(int8_t)imm8;
++				int32_t sr = (opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb);
++				res = (uint64_t)(uint32_t)sr;
++			} else {
++				uint32_t ua = (uint32_t)a;
++				uint32_t ub = imm8;
++				res = (uint64_t)((opc == 1u) ? ((ua > ub) ? ua : ub) : ((ua < ub) ? ua : ub));
++			}
++		} else {
++			if (opc == 0u || opc == 2u) {
++				int64_t sa = (int64_t)a;
++				int64_t sb = (int64_t)(int8_t)imm8;
++				res = (uint64_t)((opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb));
++			} else {
++				uint64_t ub = (uint64_t)imm8;
++				res = (opc == 1u) ? ((a > ub) ? a : ub) : ((a < ub) ? a : ub);
++			}
++		}
++		is_cssc = true;
++	} else if ((instr & 0x7fe0f000u) == 0x1ac06000u) {
++		uint32_t rm = (instr >> 16) & 31u;
++		uint32_t opc = (instr >> 10) & 3u;
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		uint64_t b = xy_t8160_get_reg(state, rm, false);
++		if (sf == 0) {
++			if (opc == 0u || opc == 2u) {
++				int32_t sa = (int32_t)(uint32_t)a;
++				int32_t sb = (int32_t)(uint32_t)b;
++				int32_t sr = (opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb);
++				res = (uint64_t)(uint32_t)sr;
++			} else {
++				uint32_t ua = (uint32_t)a;
++				uint32_t ub = (uint32_t)b;
++				res = (uint64_t)((opc == 1u) ? ((ua > ub) ? ua : ub) : ((ua < ub) ? ua : ub));
++			}
++		} else {
++			if (opc == 0u || opc == 2u) {
++				int64_t sa = (int64_t)a;
++				int64_t sb = (int64_t)b;
++				res = (uint64_t)((opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb));
++			} else {
++				res = (opc == 1u) ? ((a > b) ? a : b) : ((a < b) ? a : b);
++			}
++		}
++		is_cssc = true;
++	} else if ((instr & 0x7ffffc00u) == 0x5ac01800u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			uint32_t ua = (uint32_t)a;
++			res = ua ? (uint64_t)(uint32_t)__builtin_ctz(ua) : 32ull;
++		} else {
++			res = a ? (uint64_t)__builtin_ctzll(a) : 64ull;
++		}
++		is_cssc = true;
++	} else if ((instr & 0x7ffffc00u) == 0x5ac01c00u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			res = (uint64_t)(uint32_t)__builtin_popcount((uint32_t)a);
++		} else {
++			res = (uint64_t)__builtin_popcountll(a);
++		}
++		is_cssc = true;
++	} else if ((instr & 0x7ffffc00u) == 0x5ac02000u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			int32_t sa = (int32_t)(uint32_t)a;
++			uint32_t ua = (sa < 0) ? (uint32_t)(0u - (uint32_t)sa) : (uint32_t)sa;
++			res = (uint64_t)ua;
++		} else {
++			int64_t sa = (int64_t)a;
++			res = (sa < 0) ? (0ull - (uint64_t)sa) : (uint64_t)sa;
++		}
++		is_cssc = true;
++	} else if ((instr & 0xffe0e000u) == 0x9a002000u || (instr & 0xffe0e000u) == 0xda002000u) {
++		uint32_t rm = (instr >> 16) & 31u;
++		uint32_t imm3 = (instr >> 10) & 7u;
++		uint64_t a = xy_t8160_get_reg(state, rn, true);
++		uint64_t b = xy_t8160_get_reg(state, rm, false) << imm3;
++		res = ((instr & 0x40000000u) != 0) ? (a - b) : (a + b);
++		rd_is_sp = true;
++		is_cpa = true;
++	} else if ((instr & 0xffe00000u) == 0x9b600000u) {
++		uint32_t rm = (instr >> 16) & 31u;
++		uint32_t ra = (instr >> 10) & 31u;
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		uint64_t b = xy_t8160_get_reg(state, rm, false);
++		uint64_t c = xy_t8160_get_reg(state, ra, false);
++		res = ((instr & 0x00008000u) != 0) ? (c - a * b) : (c + a * b);
++		is_cpa = true;
++	} else {
++		if (instr == 0xdac1a7feu || instr == 0xdac1a3feu ||
++		    (instr & 0xffc0001fu) == 0x5500001fu || (instr & 0xffc0001fu) == 0xf380001fu) {
++			uint64_t n = os_atomic_inc(&xy_pauth_lr_trap_hits, relaxed);
++			if (n <= 16) {
++				printf("XGPU T8160 UNEXPECTED PAUTH_LR TRAP user=%d pc=%p instr=0x%08x\n",
++				    is_user ? 1 : 0, (void *)get_saved_state_pc(state), instr);
++			}
++		}
++		return false;
++	}
++
++	xy_t8160_set_reg(state, rd, res, rd_is_sp, is_user);
++	xy_t8160_advance_pc(state, is_user);
++
++	if (is_cssc) {
++		uint64_t n = is_user ? os_atomic_inc(&xy_cssc_el0_hits, relaxed)
++		                     : os_atomic_inc(&xy_cssc_el1_hits, relaxed);
++		if (n == 1 || n == 64 || n == 1024 || n == 16384) {
++			printf("XGPU T8160 CSSC user=%d hits=%llu last_pc=%p instr=0x%08x\n",
++			    is_user ? 1 : 0, (unsigned long long)n,
++			    (void *)(get_saved_state_pc(state) - 4), instr);
++		}
++	} else if (is_cpa) {
++		uint64_t n = os_atomic_inc(&xy_cpa_trap_hits, relaxed);
++		if (n <= 8 || n == 256) {
++			printf("XGPU T8160 CPA_TRAP user=%d hits=%llu pc=%p instr=0x%08x\n",
++			    is_user ? 1 : 0, (unsigned long long)n,
++			    (void *)(get_saved_state_pc(state) - 4), instr);
++		}
++	}
++	return true;
++}
++
+ void
+ sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unused)
+ {
+@@ -675,8 +915,12 @@ sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unu
+ 	switch (class) {
+ 	case ESR_EC_UNCATEGORIZED:
+ 	{
++		uint32_t sp1_instr = *((uint32_t*)get_saved_state_pc(state));
++		if (xy_emulate_t8160_undef(state, sp1_instr, false)) {
++			return;
++		}
+ #if (DEVELOPMENT || DEBUG)
+-		uint32_t instr = *((uint32_t*)get_saved_state_pc(state));
++		uint32_t instr = sp1_instr;
+ 		if (IS_ARM_GDB_TRAP(instr)) {
+ 			DebuggerCall(EXC_BREAKPOINT, state);
+ 		}
+@@ -1191,6 +1435,9 @@ handle_uncategorized(arm_saved_state_t *state)
+ 	uint32_t                   instr     = 0;
+ 
+ 	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
++	if (xy_emulate_t8160_undef(state, instr, !PSR64_IS_KERNEL(get_saved_state_cpsr(state)))) {
++		return;
++	}
+ 
+ #if CONFIG_DTRACE
+ 
+diff --git a/osfmk/mach/machine.h b/osfmk/mach/machine.h
+index 475acb3..d3ed0d6 100644
+--- a/osfmk/mach/machine.h
++++ b/osfmk/mach/machine.h
+@@ -386,6 +386,8 @@ __END_DECLS
+ #define CPU_SUBTYPE_ARM64_ALL           ((cpu_subtype_t) 0)
+ #define CPU_SUBTYPE_ARM64_V8            ((cpu_subtype_t) 1)
+ #define CPU_SUBTYPE_ARM64E              ((cpu_subtype_t) 2)
++#define CPU_SUBTYPE_ARM64E_X1           ((cpu_subtype_t) 12)
++#define CPU_SUBTYPE_IS_ARM64E(x)        (((x) & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E || ((x) & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E_X1)
+ 
+ /* CPU subtype feature flags for ptrauth on arm64e platforms */
+ #define CPU_SUBTYPE_ARM64_PTR_AUTH_MASK 0x0f000000
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+index b90370e..4970eaa 100644
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2838,16 +2838,21 @@ vm_fault_cs_check_violation(
+ #endif /* CODE_SIGNING_MONITOR */
+ 	}
+ #if __arm64__
+-	if (cs_text_fixup_parsed != 0 && (prot & VM_PROT_EXECUTE) &&
++	if ((prot & VM_PROT_EXECUTE) &&
+ 	    object->pager != NULL && !object->internal &&
+ 	    object->alive && !object->terminating) {
+-		struct vnode *fix_vp = vnode_pager_lookup_vnode(object->pager);
+-		if (fix_vp != NULL) {
+-			memory_object_offset_t fix_off = m->vmp_offset + object->paging_offset;
+-			if (cs_text_fixup_page(fix_vp, fix_off, (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT)) != 0) {
+-				cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++		void *exec_kva = (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT);
++		uint32_t exec_rw = xuanyuan_rewrite_t8160_exec_page(exec_kva);
++		if (cs_text_fixup_parsed != 0) {
++			struct vnode *fix_vp = vnode_pager_lookup_vnode(object->pager);
++			if (fix_vp != NULL) {
++				memory_object_offset_t fix_off = m->vmp_offset + object->paging_offset;
++				exec_rw += cs_text_fixup_page(fix_vp, fix_off, exec_kva);
+ 			}
+ 		}
++		if (exec_rw != 0) {
++			cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++		}
+ 	}
+ #endif
+ 
+diff --git a/osfmk/vm/vm_protos.h b/osfmk/vm/vm_protos.h
+index ce03767..40bad96 100644
+--- a/osfmk/vm/vm_protos.h
++++ b/osfmk/vm/vm_protos.h
+@@ -287,6 +287,7 @@ extern boolean_t cs_validate_range(struct vnode *vp,
+     unsigned *result);
+ extern uint32_t cs_text_fixup_parsed;
+ extern uint32_t cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva);
++extern uint32_t xuanyuan_rewrite_t8160_exec_page(void *kva);
+ extern void cs_validate_page(
+ 	struct vnode *vp,
+ 	memory_object_t pager,
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+index 451f335..2400f0a 100644
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -346,8 +346,8 @@ match_subtype(cpu_type_t cputype, cpu_subtype_t exist, cpu_subtype_t new)
+ 		return true;
+ 	}
+ 	if (cputype == CPU_TYPE_ARM64 &&
+-	    exist == CPU_SUBTYPE_ARM64E &&
+-	    new == CPU_SUBTYPE_ARM64_ALL) {
++	    (exist == CPU_SUBTYPE_ARM64E || exist == CPU_SUBTYPE_ARM64E_X1) &&
++	    (new == CPU_SUBTYPE_ARM64_ALL || new == CPU_SUBTYPE_ARM64E || new == CPU_SUBTYPE_ARM64E_X1)) {
+ 		return true;
+ 	}
+ 	return false;
+@@ -2039,7 +2039,7 @@ vm_shared_region_map_file(
+ 	 */
+ 	for (i = 0; i < mappings_to_slide_cnt; ++i) {
+ 		if (shared_region->sr_cpu_type == CPU_TYPE_ARM64 &&
+-		    shared_region->sr_cpu_subtype == CPU_SUBTYPE_ARM64E &&
++		    (shared_region->sr_cpu_subtype == CPU_SUBTYPE_ARM64E || shared_region->sr_cpu_subtype == CPU_SUBTYPE_ARM64E_X1) &&
+ 		    !(mappings_to_slide[i]->sms_max_prot & VM_PROT_NOAUTH)) {
+ 			++shared_region->sr_num_auth_section;
+ 		}
+@@ -2695,7 +2695,7 @@ vm_shared_region_slide_mapping(
+ 	 * different shared_region_id's later.
+ 	 */
+ 	if (sr->sr_cpu_type == CPU_TYPE_ARM64 &&
+-	    sr->sr_cpu_subtype == CPU_SUBTYPE_ARM64E &&
++	    (sr->sr_cpu_subtype == CPU_SUBTYPE_ARM64E || sr->sr_cpu_subtype == CPU_SUBTYPE_ARM64E_X1) &&
+ 	    !(prot & VM_PROT_NOAUTH)) {
+ 		if (sr->sr_next_auth_section == sr->sr_num_auth_section) {
+ 			printf("Too many auth/private sections for shared region!!\n");

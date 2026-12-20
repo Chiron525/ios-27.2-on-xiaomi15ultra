@@ -1,0 +1,28 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -56,17 +56,17 @@
+ static void
+ xy_sbtrace_entry(struct proc *proc, int code, struct uthread *ut)
+ {
+-	/* bh-484: prove the hook executes and that the boot argument was seen. */
+ 	static unsigned xy_trace_probe;
+-	if (xy_trace_probe < 4u) {
+-		++xy_trace_probe;
+-		kprintf("XYSC probe n=%u pid=%d comm=%.16s code=%d\n", xy_trace_probe,
+-		    proc_pid(proc), proc->p_comm, code);
+-	}
+ 	if (xy_trace_flag < 0) {
+ 		unsigned v = 0;
+ 		xy_trace_flag = PE_parse_boot_argn("xy-sbtrace", &v, sizeof(v)) && v != 0;
+-		kprintf("XYSC init flag=%d\n", xy_trace_flag);
++	}
++	/* bh-485: a print in the first seconds can leave the 64-entry kmsg ring before a round
++	 * snapshot is taken, so prove the hook after 60 s, five syscalls in. */
++	if (xy_trace_probe < 5u && mach_absolute_time() / 19200000ull > 60ull) {
++		++xy_trace_probe;
++		kprintf("XYSC probe n=%u flag=%d pid=%d comm=%.16s code=%d\n", xy_trace_probe,
++		    xy_trace_flag, proc_pid(proc), proc->p_comm, code);
+ 	}
+ 	if (!xy_trace_flag) { return; }
+ 	if (!xy_trace_name_matches(proc->p_comm)) { return; }

@@ -1,0 +1,695 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -671,6 +671,29 @@
+ uint64_t xy_cssc_el0_hits;
+ uint64_t xy_cpa_trap_hits;
+ uint64_t xy_pauth_lr_trap_hits;
++uint64_t xy_t8160_ontrap_hits = 0;
++struct xy_cssc_cpu_stat {
++	uint64_t hits;
++	uint64_t pad[7];
++} __attribute__((aligned(64)));
++struct xy_cssc_cpu_stat xy_cssc_el0_percpu[16];
++struct xy_cssc_sample {
++	uint64_t pc;
++	uint32_t instr;
++	uint32_t cpu;
++};
++struct xy_cssc_sample xy_cssc_samples[32];
++uint32_t xy_cssc_sample_idx = 0;
++
++uint64_t
++xy_cssc_el0_total(void)
++{
++	uint64_t sum = os_atomic_load(&xy_cssc_el0_hits, relaxed);
++	for (unsigned i = 0; i < 16u; ++i) {
++		sum += __atomic_load_n(&xy_cssc_el0_percpu[i].hits, __ATOMIC_RELAXED);
++	}
++	return sum;
++}
+ 
+ static inline uint64_t
+ xy_t8160_get_reg(const arm_saved_state_t *state, unsigned r, bool sp_is_31)
+@@ -942,6 +965,91 @@
+ 	return 0u;
+ }
+ 
++static inline uint32_t
++xy_t8160_safe_page_pauth_word(uint32_t w)
++{
++	if (w == 0xdac1a7feu || w == 0xdac187feu) {
++		return 0xd503237fu;
++	}
++	if (w == 0xdac1a3feu || w == 0xdac183feu) {
++		return 0xd503233fu;
++	}
++	if (w == 0xdac18ffeu) {
++		return 0xd503215fu;
++	}
++	if (w == 0xdac18bfeu) {
++		return 0xd503211fu;
++	}
++	if (w == 0xdac1bffeu) {
++		return 0xd50321dfu;
++	}
++	if (w == 0xdac1bbfeu) {
++		return 0xd503219fu;
++	}
++	if ((w & 0xfffffc1fu) == 0xdac1941eu) {
++		return 0xd50323ffu;
++	}
++	if ((w & 0xfffffc1fu) == 0xdac1901eu) {
++		return 0xd50323bfu;
++	}
++	if ((w & 0xffffffe0u) == 0xd65f0fe0u && (w & 0x1fu) != 31u) {
++		return 0xd65f0fffu;
++	}
++	if ((w & 0xffffffe0u) == 0xd65f0be0u && (w & 0x1fu) != 31u) {
++		return 0xd65f0bffu;
++	}
++	return 0u;
++}
++
++static inline uint32_t
++xy_t8160_safe_page_pauth_imm(vm_offset_t page_kva, uint32_t off, uint32_t ow)
++{
++	uint32_t rw = 0u;
++	uint32_t expect_pac = 0u;
++	switch (ow & 0xffe0001fu) {
++	case 0x5520001fu: /* RETABSPPC */
++		rw = 0xd65f0fffu;
++		expect_pac = 0xd503237fu;
++		break;
++	case 0x5500001fu: /* RETAASPPC */
++		rw = 0xd65f0bffu;
++		expect_pac = 0xd503233fu;
++		break;
++	case 0xf3a0001fu: /* AUTIBSPPC */
++		rw = 0xd50323ffu;
++		expect_pac = 0xd503237fu;
++		break;
++	case 0xf380001fu: /* AUTIASPPC */
++		rw = 0xd50323bfu;
++		expect_pac = 0xd503233fu;
++		break;
++	default:
++		return 0u;
++	}
++
++	uint32_t imm16 = (ow >> 5) & 0xffffu;
++	if (imm16 == 0u) {
++		return 0u;
++	}
++	uint32_t distance = imm16 * 4u;
++	if (distance <= off) {
++		uint32_t tw = __atomic_load_n((uint32_t *)(page_kva + off - distance),
++		    __ATOMIC_RELAXED);
++		return (tw == expect_pac) ? rw : 0u;
++	}
++	if (imm16 <= 0x1000u && off >= 4u) {
++		uint32_t prev = __atomic_load_n((uint32_t *)(page_kva + off - 4u),
++		    __ATOMIC_RELAXED);
++		bool is_epilogue = (prev & 0x3b800000u) == 0x28800000u ||
++		    (prev & 0xffc003ffu) == 0x910003ffu ||
++		    prev == 0x910003bfu ||
++		    (prev & 0xffc00000u) == 0xf9400000u ||
++		    (prev & 0xffe00c00u) == 0xf8400400u;
++		return is_epilogue ? rw : 0u;
++	}
++	return 0u;
++}
++
+ static bool
+ xy_emulate_t8160_undef(arm_saved_state_t *state, uint32_t instr, bool is_user)
+ {
+@@ -971,14 +1079,70 @@
+ 					vm_offset_t kva = phystokv(pa);
+ 					uint32_t cur = __atomic_load_n((uint32_t *)kva, __ATOMIC_ACQUIRE);
+ 					if (cur == instr) {
++						os_atomic_inc(&xy_t8160_ontrap_hits, relaxed);
+ 						__atomic_store_n((uint32_t *)kva, nw, __ATOMIC_RELEASE);
+-						asm volatile(
+-						    "dc cvau, %0\n\t"
+-						    "dsb ish\n\t"
+-						    "ic ialluis\n\t"
+-						    "dsb ish\n\t"
+-						    "isb\n\t"
+-						    :: "r"(kva) : "memory");
++						/*
++						 * Sweep the 4 KiB range containing this PAUTH LR hit.
++						 * Rewrite exact opcodes first so the immediate pass can check PACs.
++						 * A 16 KiB PAGE_SIZE would exceed the 64-bit line bitmap.
++						 */
++						if (is_pauth) {
++							extern uint64_t xy_t8160_exec_pages;
++							vm_offset_t page_kva = kva & ~(vm_offset_t)PAGE_MIN_MASK;
++							uint64_t dirty_lines = 0;
++							uint32_t extra_pauth = 0;
++							for (uint32_t off = 0; off < PAGE_MIN_SIZE; off += 4u) {
++								if (page_kva + off == kva) {
++									continue;
++								}
++								uint32_t *word = (uint32_t *)(page_kva + off);
++								uint32_t ow = __atomic_load_n(word, __ATOMIC_RELAXED);
++								uint32_t rw = xy_t8160_safe_page_pauth_word(ow);
++								if (rw != 0u) {
++									__atomic_store_n(word, rw, __ATOMIC_RELEASE);
++									++extra_pauth;
++									dirty_lines |= 1ull << (off >> 6);
++								}
++							}
++							for (uint32_t off = 0; off < PAGE_MIN_SIZE; off += 4u) {
++								if (page_kva + off == kva) {
++									continue;
++								}
++								uint32_t *word = (uint32_t *)(page_kva + off);
++								uint32_t ow = __atomic_load_n(word, __ATOMIC_RELAXED);
++								uint32_t rw = xy_t8160_safe_page_pauth_imm(page_kva, off, ow);
++								if (rw != 0u) {
++									__atomic_store_n(word, rw, __ATOMIC_RELEASE);
++									++extra_pauth;
++									dirty_lines |= 1ull << (off >> 6);
++								}
++							}
++							asm volatile("dc cvau, %0" :: "r"(kva) : "memory");
++							while (dirty_lines != 0) {
++								unsigned line = (unsigned)__builtin_ctzll(dirty_lines);
++								vm_offset_t line_kva = page_kva + (line << 6);
++								asm volatile("dc cvau, %0" :: "r"(line_kva) : "memory");
++								dirty_lines &= dirty_lines - 1;
++							}
++							asm volatile(
++							    "dsb ish\n\t"
++							    "ic ialluis\n\t"
++							    "dsb ish\n\t"
++							    "isb\n\t"
++							    ::: "memory");
++							if (extra_pauth != 0u) {
++								os_atomic_add(&xy_t8160_pauth_rewrites, extra_pauth, relaxed);
++							}
++							os_atomic_inc(&xy_t8160_exec_pages, relaxed);
++						} else {
++							asm volatile(
++							    "dc cvau, %0\n\t"
++							    "dsb ish\n\t"
++							    "ic ialluis\n\t"
++							    "dsb ish\n\t"
++							    "isb\n\t"
++							    :: "r"(kva) : "memory");
++						}
+ 						uint64_t pa_cnt = is_pauth
+ 						    ? os_atomic_inc(&xy_t8160_pauth_rewrites, relaxed)
+ 						    : os_atomic_load(&xy_t8160_pauth_rewrites, relaxed);
+@@ -1030,6 +1194,33 @@
+ 				    (unsigned long long)rcnt, instr);
+ 			}
+ 			return true;
++		}
++		if (os_atomic_load(&xy_t8160_patch_enabled, acquire) != 0u) {
++			uint64_t fpc = get_saved_state_pc(state);
++			vm_map_t umap = current_map();
++			ppnum_t pp = (umap != VM_MAP_NULL && umap->pmap != NULL && (fpc & 3u) == 0u)
++			    ? pmap_find_phys(umap->pmap, fpc) : 0;
++			if (pp != 0) {
++				pmap_paddr_t pa = ptoa(pp) | (fpc & PAGE_MASK);
++				if (isphysmem(pa)) {
++					uint32_t cur = __atomic_load_n((uint32_t *)phystokv(pa), __ATOMIC_ACQUIRE);
++					if (cur != instr) {
++						static uint64_t xy_t8160_cmodx_retries = 0;
++						asm volatile(
++						    "dsb ish\n\t"
++						    "ic ialluis\n\t"
++						    "dsb ish\n\t"
++						    "isb\n\t"
++						    ::: "memory");
++						uint64_t ccnt = os_atomic_inc(&xy_t8160_cmodx_retries, relaxed);
++						if (ccnt <= 8 || ccnt == 64 || ccnt == 1024) {
++							printf("XGPU T8160PATCH cmodx_retry=%llu instr=0x%08x cur=0x%08x pc=%p\n",
++							    (unsigned long long)ccnt, instr, cur, (void *)fpc);
++						}
++						return true;
++					}
++				}
++			}
+ 		}
+ 	}
+ 
+@@ -1327,6 +1518,121 @@
+ 	       is_table_walk_error(fault_code);
+ }
+ 
++static bool
++xy_try_fast_cssc_el0(arm_saved_state_t *state)
++{
++	if (!is_saved_state64(state)) {
++		return false;
++	}
++	uint64_t fpc = get_saved_state_pc(state);
++	if ((fpc & 3ull) != 0ull) {
++		return false;
++	}
++
++	uint64_t par = 0;
++	asm volatile(
++	    "at s1e0r, %1\n\t"
++	    "isb\n\t"
++	    "mrs %0, par_el1\n\t"
++	    : "=r"(par) : "r"(fpc) : "memory");
++	if ((par & 1ull) != 0ull) {
++		return false;
++	}
++	pmap_paddr_t pa = (par & 0x0000FFFFFFFFF000ull) | (fpc & 0xFFFull);
++	if (!isphysmem(pa)) {
++		return false;
++	}
++	uint32_t instr = *(const uint32_t *)phystokv(pa);
++	uint32_t sf = instr >> 31;
++	uint32_t rd = instr & 31u;
++	uint32_t rn = (instr >> 5) & 31u;
++	uint64_t res = 0;
++
++	if ((instr & 0x7ff00000u) == 0x11c00000u) {
++		uint32_t opc = (instr >> 18) & 3u;
++		uint32_t imm8 = (instr >> 10) & 0xffu;
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			if (opc == 0u || opc == 2u) {
++				int32_t sa = (int32_t)(uint32_t)a;
++				int32_t sb = (int32_t)(int8_t)imm8;
++				int32_t sr = (opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb);
++				res = (uint64_t)(uint32_t)sr;
++			} else {
++				uint32_t ua = (uint32_t)a;
++				uint32_t ub = imm8;
++				res = (uint64_t)((opc == 1u) ? ((ua > ub) ? ua : ub) : ((ua < ub) ? ua : ub));
++			}
++		} else {
++			if (opc == 0u || opc == 2u) {
++				int64_t sa = (int64_t)a;
++				int64_t sb = (int64_t)(int8_t)imm8;
++				res = (uint64_t)((opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb));
++			} else {
++				uint64_t ub = (uint64_t)imm8;
++				res = (opc == 1u) ? ((a > ub) ? a : ub) : ((a < ub) ? a : ub);
++			}
++		}
++	} else if ((instr & 0x7fe0f000u) == 0x1ac06000u) {
++		uint32_t rm = (instr >> 16) & 31u;
++		uint32_t opc = (instr >> 10) & 3u;
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		uint64_t b = xy_t8160_get_reg(state, rm, false);
++		if (sf == 0) {
++			if (opc == 0u || opc == 2u) {
++				int32_t sa = (int32_t)(uint32_t)a;
++				int32_t sb = (int32_t)(uint32_t)b;
++				int32_t sr = (opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb);
++				res = (uint64_t)(uint32_t)sr;
++			} else {
++				uint32_t ua = (uint32_t)a;
++				uint32_t ub = (uint32_t)b;
++				res = (uint64_t)((opc == 1u) ? ((ua > ub) ? ua : ub) : ((ua < ub) ? ua : ub));
++			}
++		} else {
++			if (opc == 0u || opc == 2u) {
++				int64_t sa = (int64_t)a;
++				int64_t sb = (int64_t)b;
++				res = (uint64_t)((opc == 0u) ? ((sa > sb) ? sa : sb) : ((sa < sb) ? sa : sb));
++			} else {
++				res = (opc == 1u) ? ((a > b) ? a : b) : ((a < b) ? a : b);
++			}
++		}
++	} else if ((instr & 0x7ffffc00u) == 0x5ac01800u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			uint32_t ua = (uint32_t)a;
++			res = ua ? (uint64_t)(uint32_t)__builtin_ctz(ua) : 32ull;
++		} else {
++			res = a ? (uint64_t)__builtin_ctzll(a) : 64ull;
++		}
++	} else if ((instr & 0x7ffffc00u) == 0x5ac01c00u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			res = (uint64_t)(uint32_t)__builtin_popcount((uint32_t)a);
++		} else {
++			res = (uint64_t)__builtin_popcountll(a);
++		}
++	} else if ((instr & 0x7ffffc00u) == 0x5ac02000u) {
++		uint64_t a = xy_t8160_get_reg(state, rn, false);
++		if (sf == 0) {
++			int32_t sa = (int32_t)(uint32_t)a;
++			uint32_t ua = (sa < 0) ? (uint32_t)(0u - (uint32_t)sa) : (uint32_t)sa;
++			res = (uint64_t)ua;
++		} else {
++			int64_t sa = (int64_t)a;
++			res = (sa < 0) ? (0ull - (uint64_t)sa) : (uint64_t)sa;
++		}
++	} else {
++		return false;
++	}
++
++	xy_t8160_set_reg(state, rd, res, false, true);
++	add_user_saved_state_pc(state, 4);
++	xy_cssc_el0_percpu[(unsigned)cpu_number() & 15u].hits++;
++	return true;
++}
++
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
+@@ -1364,6 +1670,10 @@
+ 	}
+ #endif
+ 	bool is_user = PSR64_IS_USER(get_saved_state_cpsr(state));
++	if (__probable(is_user && class == ESR_EC_UNCATEGORIZED) &&
++	    xy_try_fast_cssc_el0(state)) {
++		return;
++	}
+ 
+ #if CONFIG_SPTM
+ 	// Lockdown should only be initiated for kernel exceptions
+--- a/osfmk/arm64/locore.s
++++ b/osfmk/arm64/locore.s
+@@ -749,6 +749,15 @@
+ .endmacro
+ 
+ el1_sp1_synchronous_vector_long:
++#if !__ARM_KERNEL_PROTECT__
++	stp		x0, x1, [sp, #-16]!
++	mrs		x0, ELR_EL1
++	adrp	x1, Lxy_cssc_ldtr_insn@page
++	add		x1, x1, Lxy_cssc_ldtr_insn@pageoff
++	cmp		x0, x1
++	b.eq	Lxy_cssc_ldtr_fault
++	ldp		x0, x1, [sp], #16
++#endif
+ 	/*
+ 	 * Before making our first (potentially faulting) memory access, check if we
+ 	 * previously tried and failed to execute this vector. If we did, it's not
+@@ -993,7 +1002,239 @@
+ 	mov		sp, x1
+ .endmacro
+ 
++#if !__ARM_KERNEL_PROTECT__
++Lxy_cssc_ldtr_fault:
++	// Drop the SP1 vector's x0/x1 spill and recover the EL0 exception state.
++	add		sp, sp, #16
++	ldr		x0, [sp, #256]
++	msr		ELR_EL1, x0
++	ldr		x0, [sp, #264]
++	msr		SPSR_EL1, x0
++	ldr		x0, [sp, #272]
++	msr		ESR_EL1, x0
++	isb
++Lxy_cssc_bail_4:
++	ldp		x2, x3, [sp, #16]
++Lxy_cssc_bail_2:
++	ldp		x0, x1, [sp, #0]
++	add		sp, sp, #288
++	b		Lxy_cssc_slow_el0_sync
++
++Lxy_cssc_check:
++	stp		x2, x3, [sp, #16]
++	mrs		x3, ELR_EL1
++	mrs		x2, SPSR_EL1
++	stp		x3, x2, [sp, #256]
++	str		x0, [sp, #272]
++	tst		x3, #3
++	b.ne	Lxy_cssc_bail_4
++	lsr		x1, x3, #48
++	cbnz	x1, Lxy_cssc_bail_4
++	tst		x2, #0x1f
++	b.ne	Lxy_cssc_bail_4
++
++Lxy_cssc_ldtr_insn:
++	ldtr	w1, [x3]
++
++	// Leave the masked opcode in w0 and the original instruction in w1.
++	and		w0, w1, #0x7ff00000
++	movz	w2, #0x11c0, lsl #16
++	cmp		w0, w2
++	b.eq	Lxy_cssc_hit
++
++	movz	w2, #0x7fe0, lsl #16
++	movk	w2, #0xf000
++	and		w0, w1, w2
++	movz	w2, #0x1ac0, lsl #16
++	movk	w2, #0x6000
++	cmp		w0, w2
++	b.eq	Lxy_cssc_hit
++
++	and		w0, w1, #0x7ffffc00
++	movz	w2, #0x5ac0, lsl #16
++	movk	w2, #0x1800
++	// Masked opcodes are spaced by 0x400. Accept CTZ, CNT and ABS.
++	sub		w2, w0, w2
++	cmp		w2, #0x800
++	b.hi	Lxy_cssc_bail_4
++
++Lxy_cssc_hit:
++	stp		x4, x5, [sp, #32]
++	stp		x6, x7, [sp, #48]
++	stp		x8, x9, [sp, #64]
++	stp		x10, x11, [sp, #80]
++	stp		x12, x13, [sp, #96]
++	stp		x14, x15, [sp, #112]
++	stp		x16, x17, [sp, #128]
++	stp		x18, x19, [sp, #144]
++	stp		x20, x21, [sp, #160]
++	stp		x22, x23, [sp, #176]
++	stp		x24, x25, [sp, #192]
++	stp		x26, x27, [sp, #208]
++	stp		x28, x29, [sp, #224]
++	str		x30, [sp, #240]
++	str		xzr, [sp, #248]
++
++	ubfx	x4, x1, #5, #5
++	and		x5, x1, #31
++	ldr		x6, [sp, x4, lsl #3]
++
++	// Bit 30 distinguishes unary opcodes. Bit 27 distinguishes register min/max.
++	tbnz	w0, #30, Lxy_cssc_unary
++	tbnz	w0, #27, Lxy_cssc_minmax_reg
++	ubfx	w4, w1, #18, #2
++	tbnz	w4, #0, Lxy_cssc_unsigned_imm
++	sbfx	x7, x1, #10, #8
++	b		Lxy_cssc_minmax
++Lxy_cssc_unsigned_imm:
++	ubfx	x7, x1, #10, #8
++	b		Lxy_cssc_minmax
++Lxy_cssc_minmax_reg:
++	ubfx	x7, x1, #16, #5
++	ldr		x7, [sp, x7, lsl #3]
++	ubfx	w4, w1, #10, #2
++
++Lxy_cssc_minmax:
++	tbnz	w1, #31, Lxy_cssc_minmax_64
++	cmp		w6, w7
++	tbnz	w4, #1, Lxy_cssc_min_32
++	tbnz	w4, #0, Lxy_cssc_umax_32
++	csel	w6, w6, w7, gt
++	b		Lxy_cssc_done
++Lxy_cssc_umax_32:
++	csel	w6, w6, w7, hi
++	b		Lxy_cssc_done
++Lxy_cssc_min_32:
++	tbnz	w4, #0, Lxy_cssc_umin_32
++	csel	w6, w6, w7, lt
++	b		Lxy_cssc_done
++Lxy_cssc_umin_32:
++	csel	w6, w6, w7, lo
++	b		Lxy_cssc_done
++
++Lxy_cssc_minmax_64:
++	cmp		x6, x7
++	tbnz	w4, #1, Lxy_cssc_min_64
++	tbnz	w4, #0, Lxy_cssc_umax_64
++	csel	x6, x6, x7, gt
++	b		Lxy_cssc_done
++Lxy_cssc_umax_64:
++	csel	x6, x6, x7, hi
++	b		Lxy_cssc_done
++Lxy_cssc_min_64:
++	tbnz	w4, #0, Lxy_cssc_umin_64
++	csel	x6, x6, x7, lt
++	b		Lxy_cssc_done
++Lxy_cssc_umin_64:
++	csel	x6, x6, x7, lo
++	b		Lxy_cssc_done
++
++Lxy_cssc_unary:
++	// Among the accepted unary opcodes, bit 13 is ABS and bit 10 is CNT.
++	tbnz	w0, #13, Lxy_cssc_abs
++	tbnz	w0, #10, Lxy_cssc_cnt
++
++	// CTZ
++	tbnz	w1, #31, Lxy_cssc_ctz_64
++	rbit	w6, w6
++	clz		w6, w6
++	b		Lxy_cssc_done
++Lxy_cssc_ctz_64:
++	rbit	x6, x6
++	clz		x6, x6
++	b		Lxy_cssc_done
++
++Lxy_cssc_cnt:
++	tbnz	w1, #31, Lxy_cssc_cnt_64
++	mov		w6, w6
++Lxy_cssc_cnt_64:
++	lsr		x7, x6, #1
++	and		x7, x7, #0x5555555555555555
++	sub		x6, x6, x7
++	lsr		x7, x6, #2
++	and		x6, x6, #0x3333333333333333
++	and		x7, x7, #0x3333333333333333
++	add		x6, x6, x7
++	add		x6, x6, x6, lsr #4
++	and		x6, x6, #0x0f0f0f0f0f0f0f0f
++	mov		x7, #0x0101010101010101
++	mul		x6, x6, x7
++	lsr		x6, x6, #56
++	b		Lxy_cssc_done
++
++Lxy_cssc_abs:
++	tbnz	w1, #31, Lxy_cssc_abs_64
++	cmp		w6, #0
++	cneg	w6, w6, lt
++	b		Lxy_cssc_done
++Lxy_cssc_abs_64:
++	cmp		x6, #0
++	cneg	x6, x6, lt
++
++Lxy_cssc_done:
++	str		x6, [sp, x5, lsl #3]
++	add		x3, x3, #4
++	msr		ELR_EL1, x3
++
++	mrs		x7, TPIDR_EL1
++	ldr		x7, [x7, ACT_CPUDATAP]
++	cbz		x7, Lxy_cssc_skip_cnt
++	ldr		w7, [x7, CPU_NUMBER_GS]
++	and		x7, x7, #15
++	adrp	x8, EXT(xy_cssc_el0_percpu)@page
++	add		x8, x8, EXT(xy_cssc_el0_percpu)@pageoff
++	add		x8, x8, x7, lsl #6
++	ldr		x9, [x8]
++	add		x9, x9, #1
++	str		x9, [x8]
++	tst		x9, #0xffff
++	b.ne	Lxy_cssc_skip_cnt
++
++	sub		x4, x3, #4
++	adrp	x8, EXT(xy_cssc_sample_idx)@page
++	add		x8, x8, EXT(xy_cssc_sample_idx)@pageoff
++	ldr		w5, [x8]
++	add		w6, w5, #1
++	str		w6, [x8]
++	and		x5, x5, #31
++	adrp	x8, EXT(xy_cssc_samples)@page
++	add		x8, x8, EXT(xy_cssc_samples)@pageoff
++	add		x8, x8, x5, lsl #4
++	str		x4, [x8, #0]
++	str		w1, [x8, #8]
++	str		w7, [x8, #12]
++
++Lxy_cssc_skip_cnt:
++	ldp		x0, x1, [sp, #0]
++	ldp		x2, x3, [sp, #16]
++	ldp		x4, x5, [sp, #32]
++	ldp		x6, x7, [sp, #48]
++	ldp		x8, x9, [sp, #64]
++	ldp		x10, x11, [sp, #80]
++	ldp		x12, x13, [sp, #96]
++	ldp		x14, x15, [sp, #112]
++	ldp		x16, x17, [sp, #128]
++	ldp		x18, x19, [sp, #144]
++	ldp		x20, x21, [sp, #160]
++	ldp		x22, x23, [sp, #176]
++	ldp		x24, x25, [sp, #192]
++	ldp		x26, x27, [sp, #208]
++	ldp		x28, x29, [sp, #224]
++	ldr		x30, [sp, #240]
++	add		sp, sp, #288
++	eret
++#endif
++
+ el0_synchronous_vector_64_long:
++#if !__ARM_KERNEL_PROTECT__
++	sub		sp, sp, #288
++	stp		x0, x1, [sp, #0]
++	mrs		x0, ESR_EL1
++	lsr		x1, x0, #26
++	cbnz	x1, Lxy_cssc_bail_2
++	b		Lxy_cssc_check
++Lxy_cssc_slow_el0_sync:
++#endif
+ 	EL0_64_VECTOR	sync
+ 	EL0_64_VECTOR_SWITCH_TO_KERN_STACK
+ 	adrp	x1, EXT(fleh_synchronous)@page			// Load address for fleh
+--- a/bsd/kern/decmpfs.c
++++ b/bsd/kern/decmpfs.c
+@@ -68,6 +68,8 @@
+ #include <sys/mount_internal.h>
+ #include <sys/ubc.h>
+ #include <sys/decmpfs.h>
++#include <string.h>
++#include <os/atomic_private.h>
+ #include <sys/uio_internal.h>
+ #include <libkern/OSByteOrder.h>
+ #include <libkern/section_keywords.h>
+@@ -1596,7 +1598,55 @@
+ 	if (!err && verify_block_size) {
+ 		size_t cur_verify_block_size = verify_block_size;
+ 
+-		if ((err = VNOP_VERIFY(vp, uplPos, vec.buf, rounded_uplSize, &cur_verify_block_size, NULL, 0, NULL, NULL))) {
++		err = VNOP_VERIFY(vp, uplPos, vec.buf, rounded_uplSize,
++		    &cur_verify_block_size, NULL, 0, NULL, NULL);
++		if ((err == EBADMSG || err == EAUTH) && num_valid_pages > 0 && rounded_uplSize > 0) {
++			/* Resident executable pages may already contain T8160 instruction rewrites. */
++			size_t clean_size = (size_t)rounded_uplSize;
++			uint8_t *clean_buf = kalloc_data(clean_size, Z_WAITOK);
++			if (clean_buf != NULL) {
++				decmpfs_vector clean_vec = { .buf = clean_buf, .size = rounded_uplSize };
++				uint64_t clean_read = 0;
++				int clean_err = decmpfs_fetch_uncompressed_data(vp, cp, hdr, uplPos,
++				    uplSize, 1, &clean_vec, &clean_read);
++				if (clean_err == 0 && clean_read != (uint64_t)uplSize) {
++					clean_err = EIO;
++				}
++				size_t clean_vbs = verify_block_size;
++				if (clean_err == 0) {
++					if (clean_read < clean_size) {
++						memset(clean_buf + clean_read, 0, clean_size - clean_read);
++					}
++					clean_err = VNOP_VERIFY(vp, uplPos, clean_buf, clean_size,
++					    &clean_vbs, NULL, 0, NULL, NULL);
++				}
++				if (clean_err == 0 && clean_vbs == verify_block_size) {
++					/* Newly populated pages must match the authenticated data. */
++					upl_page_info_t *clean_pl_info = ubc_upl_pageinfo(pl);
++					for (size_t off = 0; off < (size_t)uplSize; off += PAGE_SIZE) {
++						int pg = (int)((pl_offset + off) / PAGE_SIZE);
++						if (!upl_valid_page(clean_pl_info, pg) &&
++						    memcmp((const char *)vec.buf + off, clean_buf + off, PAGE_SIZE) != 0) {
++							clean_err = EBADMSG;
++							break;
++						}
++					}
++				}
++				kfree_data(clean_buf, clean_size);
++				if (clean_err == 0 && clean_vbs == verify_block_size) {
++					static uint32_t xy_decmpfs_reverify_cnt;
++					err = 0;
++					if (os_atomic_load(&xy_decmpfs_reverify_cnt, relaxed) < 16) {
++						uint32_t cnt = os_atomic_inc(&xy_decmpfs_reverify_cnt, relaxed);
++						if (cnt <= 16) {
++							printf("XGPU DECMPFS_T8160_REVERIFY cnt=%u off=%lld size=%zu valid=%d invalid=%d\n",
++							    cnt, (long long)uplPos, clean_size, num_valid_pages, num_invalid_pages);
++						}
++					}
++				}
++			}
++		}
++		if (err) {
+ 			ErrorLogWithPath("Verification failed with error %d, uplPos = %lld, uplSize = %d, did_read = %d, valid_pages = %d, invalid_pages = %d, tail_page_valid = %d\n",
+ 			    err, (long long)uplPos, (int)rounded_uplSize, (int)did_read, num_valid_pages, num_invalid_pages, file_tail_page_valid);
+ 		}

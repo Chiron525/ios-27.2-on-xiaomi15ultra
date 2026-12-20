@@ -1,0 +1,37 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9130,4 +9130,28 @@
+ 
+ static void
++xuanyuan_iris_mount_runtime(proc_t p, user_addr_t scratch)
++{
++	static const char source[] = "/private/var/ngpu/video-decoders";
++	static const char point[] = "/System/Library/VideoDecoders";
++	static volatile int iris_vd_stage, iris_vd_status;
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t plugin = NULLVP;
++
++	if (vnode_open("/private/var/ngpu/video-decoders/H8.videodecoder",
++	    FREAD | O_NOFOLLOW, 0, 0, &plugin, ctx) != 0) {
++		return;
++	}
++	bool regular = vnode_isreg(plugin);
++	vnode_close(plugin, FREAD, ctx);
++	if (!regular) {
++		return;
++	}
++	native_gpu_addon_mount(p, scratch, 0x600, source, sizeof(source),
++	    point, sizeof(point), "/System/Library/VideoDecoders/AV1SW.metallib",
++	    "/System/Library/VideoDecoders/H8.videodecoder", &iris_vd_stage, &iris_vd_status);
++	printf("[iris-runtime] videodecoders=%d/%d\n", iris_vd_stage, iris_vd_status);
++}
++
++static void
+ xuanyuan_bb_mount_runtime(proc_t p, user_addr_t scratch)
+ {
+@@ -9347,4 +9371,5 @@
+ 	xuanyuan_bt_mount_runtime(p, scratch, appsync_enabled == 1);
+ 	xuanyuan_bb_mount_runtime(p, scratch);
++	xuanyuan_iris_mount_runtime(p, scratch);
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);

@@ -1,0 +1,35 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -5125,6 +5125,7 @@
+ 	const OSMetaClass *meta;
+ 	const char *name;
+ 	unsigned si = 0, ii = 0, so = 0, io = 0;
++	static uint32_t xuanyuan_sel_prints[96], xuanyuan_selin_prints[96];
+ 
+ 	if (client == NULL) {
+ 		return;
+@@ -5146,8 +5147,12 @@
+ 		io = (unsigned)(args->structureOutputDescriptor
+ 		    ? args->structureOutputDescriptor->getLength() : args->structureOutputSize);
+ 	}
+-	if (args && args->scalarInput && args->scalarInputCount > 0) {
++	if (args && args->scalarInput && args->scalarInputCount > 0 &&
++	    (selector >= 96u || xuanyuan_selin_prints[selector] < 32u)) {
+ 		const uint64_t *in = args->scalarInput;
++		if (selector < 96u) {
++			xuanyuan_selin_prints[selector]++;
++		}
+ 		kprintf("XGPU SELIN pid=%d sel=%u n=%u a=%llx,%llx,%llx,%llx\n",
+ 		    proc_selfpid(), (unsigned)selector, (unsigned)args->scalarInputCount,
+ 		    (unsigned long long)in[0],
+@@ -5155,6 +5160,9 @@
+ 		    (unsigned long long)(args->scalarInputCount > 2 ? in[2] : 0),
+ 		    (unsigned long long)(args->scalarInputCount > 3 ? in[3] : 0));
+ 	}
++	if (selector < 96u && ++xuanyuan_sel_prints[selector] > 32u) {
++		return;
++	}
+ 	kprintf("XGPU SEL pid=%d %s %u 0x%x si=%u ii=%u so=%u io=%u svc=%p out=%llx,%llx,%llx,%llx\n",
+ 	    proc_selfpid(), name, (unsigned)selector, (unsigned)result, si, ii, so, io,
+ 	    client->getService(),

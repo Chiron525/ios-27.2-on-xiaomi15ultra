@@ -1,0 +1,1258 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index 0906700..bcc7a80 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -41,6 +41,844 @@ extern int32_t dtrace_systrace_syscall(struct proc *, void *, int *);
+ extern void dtrace_systrace_syscall_return(unsigned short, int, int *);
+ #endif  /* CONFIG_DTRACE */
+ 
++
++/* ---- XUANYUAN persistent boot log (bh-227) ----------------------------------
++ *
++ * The DadaUfs27 storage runtime owns a diagnostic write window opened by the
++ * boot argument dada-log=1: the last 32 MiB of the "linux" root partition,
++ * 8192 blocks of 4096 bytes (native_ufs_log_open/write/sync).  This writer was
++ * missing, so a stalled launchd could only be watched with timing side
++ * channels.  It records, every 2 s, a plain-text snapshot:
++ *
++ *   block 0         header: magic "XYLOG001", round, slot, tick, counters
++ *   blocks 1..512   128 ring slots x 4 blocks (16 KiB) of round text
++ *
++ * A round lists every process (pid/ppid/state/name), the newest BSD syscalls
++ * (tick/pid/number) and every thread block event of a user process
++ * (tick/pid/caller), so the medium answers what launchd was doing and where it
++ * blocked.  Read it back from Android with dd from the last 32 MiB of
++ * /dev/block/by-name/linux.  Everything is enabled only by dada-log=1; the
++ * ring recording itself is a few stores and always safe.
++ */
++#include <libkern/libkern.h>
++#include <string.h>
++#include <mach/mach_time.h>
++
++extern int native_ufs_log_open(uint64_t *, uint64_t *, const char **) __attribute__((weak_import));
++extern int native_ufs_log_write(uint64_t, uint32_t, const void *) __attribute__((weak_import));
++extern int native_ufs_log_sync(void) __attribute__((weak_import));
++/* The thread.h declaration is only visible to MACH_KERNEL_PRIVATE units; BSD files
++ * repeat it locally (bsd/dev/dtrace/fasttrap.c does the same). */
++extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation,
++    void *parameter, integer_t priority, thread_t *new_thread);
++
++void xuanyuan_log_syscall(int pid, int code, uint64_t a0, uint64_t a1, uint64_t a2);
++void xuanyuan_log_syscall_ret(int pid, int code, int error, uint64_t r0);
++void xuanyuan_log_block(unsigned long caller);
++void xuanyuan_note_display(uint64_t caller);
++void xuanyuan_note_event(uint64_t channel, uint64_t arg);
++/* Display adapter pushes diagnostic snapshots here (see LegacyDisplayProbe.cpp). */
++void xuanyuan_note_display_state(const char *text, unsigned len);
++void xuanyuan_log_kmsg(const char *fmt, void *ap);
++extern uint32_t xuanyuan_panic_shift;
++extern uint32_t xuanyuan_ignore_critical_exit_flag;
++void xuanyuan_panic_prepare(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
++    uint64_t caller, uint64_t fp, uint64_t source);
++void xuanyuan_note_critical_exit(const char *name, int pid, int rv, int nspace,
++    uint64_t code);
++int xuanyuan_ignore_critical_exit(void);
++
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wunsafe-buffer-usage"
++
++#define XY_LOG_SLOT_BLOCKS 4u
++#define XY_LOG_SLOTS 512u
++#define XY_LOG_ROUND_MS 2000u
++#define XY_LOG_MAX_ROUNDS 640u
++#define XY_SYS_RING 96u
++#define XY_RET_RING 96u
++#define XY_BLK_RING 64u
++#define XY_LOG_TEXT (XY_LOG_SLOT_BLOCKS * 4096u)
++#define XY_PANIC_BLOCK 513u
++#define XY_ASSERT_BLOCK 517u
++#define XY_CEXIT_BLOCK 521u
++#define XY_CEXIT_SLOTS 4u
++#define XY_RECORD_BLOCKS 4u
++
++struct xy_sys_event {
++	uint64_t tick;
++	int pid;
++	int code;
++	int pad;
++	uint64_t a0;
++	uint64_t a1;
++	uint64_t a2;
++	char path[64];
++};
++struct xy_ret_event {
++	uint64_t tick;
++	int pid;
++	int code;
++	int error;
++	uint64_t r0;
++	uint64_t dur;
++};
++struct xy_blk_event {
++	uint64_t tick;
++	int pid;
++	int pad;
++	uint64_t caller;
++};
++
++static struct xy_sys_event xy_sys[XY_SYS_RING];
++static volatile uint32_t xy_sys_head;
++static struct xy_ret_event xy_ret[XY_RET_RING];
++static volatile uint32_t xy_ret_head;
++#define XY_CEXIT_RING 16u
++#define XY_DISP_RING 16u
++#define XY_EVT_RING 64u
++#define XY_EXIT_RING 32u
++struct xy_cexit_event {
++	uint64_t tick;
++	int pid;
++	int rv;
++	int nspace;
++	uint64_t code;
++	char name[32];
++};
++static struct xy_cexit_event xy_cexit_ring[XY_CEXIT_RING];
++static volatile uint32_t xy_cexit_head;
++struct xy_disp_event {
++	uint64_t tick;
++	int pid;
++	int pad;
++	uint64_t caller;
++};
++static struct xy_disp_event xy_disp_ring[XY_DISP_RING];
++static volatile uint32_t xy_disp_head;
++struct xy_evt_event {
++	uint64_t tick;
++	int pid;
++	int channel;
++	uint64_t arg;
++};
++static struct xy_evt_event xy_evt_ring[XY_EVT_RING];
++static volatile uint32_t xy_evt_head;
++struct xy_exit_event {
++	uint64_t tick;
++	int pid;
++	int status;
++};
++static struct xy_exit_event xy_exit_ring[XY_EXIT_RING];
++static volatile uint32_t xy_exit_head;
++static struct xy_blk_event xy_blk[XY_BLK_RING];
++static volatile uint32_t xy_blk_head;
++static char xy_slot[XY_LOG_TEXT] __attribute__((aligned(8)));
++static char xy_hdr[4096] __attribute__((aligned(8)));
++static uint32_t xy_started;
++static uint32_t xy_enabled;
++static uint64_t xy_first_lba;
++static uint64_t xy_blocks;
++#define XY_KMSG_SLOTS 64u
++#define XY_KMSG_BYTES 256u
++static char xy_kmsg[XY_KMSG_SLOTS][XY_KMSG_BYTES];
++static volatile uint32_t xy_kmsg_head;
++static uint32_t xy_kmsg_printed;
++#define XY_DLINE_SLOTS 4u
++#define XY_DLINE_BYTES 3000u
++static char xy_dline[XY_DLINE_SLOTS][XY_DLINE_BYTES];
++static volatile uint32_t xy_dline_seq;
++static uint32_t xy_dline_printed;
++/* Watchdog cave state: [0] = first cntpct_el0 timestamp, [1] = IRQ counter.  The
++ * rtclock cave addresses this array absolutely (substituted at package time). */
++uint64_t xuanyuan_wdt_state[2];
++static uint32_t xuanyuan_cexit_calls;
++static uint32_t xuanyuan_ignore_hits;
++static uint32_t xy_panic_prepare_calls;
++static uint32_t xy_trap_prepare_calls;
++/* Reset delay the panic caves read back: four bits of the panic caller in 3 s steps,
++ * plus a 48 s offset when the record came from _panic_trap_to_debugger instead of
++ * _panic.  Boot argument xy-panic-shift selects which nibble of ((caller >> 2)) this
++ * boot reports. */
++uint64_t xuanyuan_panic_delay_ticks;
++
++static void
++xy_put_u32(char *at, uint32_t value)
++{
++	memcpy(at, &value, sizeof(value));
++}
++
++static void
++xy_put_u64(char *at, uint64_t value)
++{
++	memcpy(at, &value, sizeof(value));
++}
++
++static void
++xy_write_header(uint32_t round_no, uint64_t tick, uint32_t procs, uint32_t sysn, uint32_t blkn)
++{
++	memset(xy_hdr, 0, sizeof(xy_hdr));
++	memcpy(xy_hdr, "XYLOG001", 8);
++	xy_put_u32(xy_hdr + 8, round_no);
++	xy_put_u32(xy_hdr + 12, round_no % XY_LOG_SLOTS);
++	xy_put_u64(xy_hdr + 16, tick);
++	xy_put_u32(xy_hdr + 24, procs);
++	xy_put_u32(xy_hdr + 28, sysn);
++	xy_put_u32(xy_hdr + 32, blkn);
++	xy_put_u32(xy_hdr + 36, XY_LOG_SLOTS);
++	xy_put_u64(xy_hdr + 40, xy_first_lba);
++	xy_put_u64(xy_hdr + 48, xy_blocks);
++	xy_put_u32(xy_hdr + 56, __atomic_load_n(&xuanyuan_cexit_calls, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 60, __atomic_load_n(&xuanyuan_ignore_hits, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 64, __atomic_load_n(&xy_panic_prepare_calls, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 68, __atomic_load_n(&xy_trap_prepare_calls, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 72, __atomic_load_n(&xy_cexit_head, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 76, __atomic_load_n(&xy_disp_head, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 80, __atomic_load_n(&xy_exit_head, __ATOMIC_RELAXED));
++	xy_put_u32(xy_hdr + 84, __atomic_load_n(&xy_evt_head, __ATOMIC_RELAXED));
++	native_ufs_log_write(0, 1, xy_hdr);
++}
++
++static uint32_t
++xy_round_text(uint32_t round_no, uint64_t now)
++{
++	char *buf = xy_slot;
++	size_t cap = XY_LOG_TEXT, off = 0;
++	uint32_t procs = 0, sysn, blkn, h, start, i;
++	int n;
++
++	memset(buf, 0, cap);
++	n = snprintf(buf + off, cap - off, "ROUND %u TICKS %llu\n", round_no,
++	    (unsigned long long)now);
++	if (n < 0) {
++		return 0;
++	}
++	off += (size_t)n;
++
++	proc_list_lock();
++	{
++		proc_t p;
++		ALLPROC_FOREACH(p) {
++			int ppid = 0;
++			if (p->p_pptr != NULL) {
++				ppid = p->p_pptr->p_pid;
++			}
++			n = snprintf(buf + off, cap - off, "PROC %d %d %d %s\n",
++			    p->p_pid, ppid, (int)p->p_stat, p->p_comm);
++			if (n < 0 || (size_t)n >= cap - off || cap - off < 256) {
++				off = cap;
++				break;
++			}
++			off += (size_t)n;
++			procs++;
++		}
++	}
++	proc_list_unlock();
++
++	h = __atomic_load_n(&xy_sys_head, __ATOMIC_RELAXED);
++	sysn = h;
++	start = (h > 88u) ? h - 88u : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_sys_event *e = &xy_sys[i % XY_SYS_RING];
++		if (e->path[0] != 0) {
++			n = snprintf(buf + off, cap - off,
++			    "SYS %llu %d %d %llx %llx %llx P=%s\n",
++			    (unsigned long long)e->tick, e->pid, e->code,
++			    (unsigned long long)e->a0, (unsigned long long)e->a1,
++			    (unsigned long long)e->a2, e->path);
++		} else {
++			n = snprintf(buf + off, cap - off,
++			    "SYS %llu %d %d %llx %llx %llx\n",
++			    (unsigned long long)e->tick, e->pid, e->code,
++			    (unsigned long long)e->a0, (unsigned long long)e->a1,
++			    (unsigned long long)e->a2);
++		}
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_ret_head, __ATOMIC_RELAXED);
++	start = (h > 48u) ? h - 48u : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_ret_event *e = &xy_ret[i % XY_RET_RING];
++		n = snprintf(buf + off, cap - off,
++		    "RET %llu %d %d err=%d r0=%llx dur=%llu\n",
++		    (unsigned long long)e->tick, e->pid, e->code, e->error,
++		    (unsigned long long)e->r0, (unsigned long long)e->dur);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_blk_head, __ATOMIC_RELAXED);
++	blkn = h;
++	start = (h > 64u) ? h - 64u : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_blk_event *e = &xy_blk[i % XY_BLK_RING];
++		n = snprintf(buf + off, cap - off, "BLK %llu %d %llx\n",
++		    (unsigned long long)e->tick, e->pid, (unsigned long long)e->caller);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_cexit_head, __ATOMIC_RELAXED);
++	start = (h > XY_CEXIT_RING) ? h - XY_CEXIT_RING : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_cexit_event *e = &xy_cexit_ring[i % XY_CEXIT_RING];
++		n = snprintf(buf + off, cap - off,
++		    "CEXIT %llu %d rv=%d ns=%d code=%llx name=%s\n",
++		    (unsigned long long)e->tick, e->pid, e->rv, e->nspace,
++		    (unsigned long long)e->code, e->name);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_disp_head, __ATOMIC_RELAXED);
++	start = (h > XY_DISP_RING) ? h - XY_DISP_RING : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_disp_event *e = &xy_disp_ring[i % XY_DISP_RING];
++		n = snprintf(buf + off, cap - off, "DISP %llu pid=%d caller=%llx\n",
++		    (unsigned long long)e->tick, e->pid,
++		    (unsigned long long)e->caller);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_exit_head, __ATOMIC_RELAXED);
++	start = (h > XY_EXIT_RING) ? h - XY_EXIT_RING : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_exit_event *e = &xy_exit_ring[i % XY_EXIT_RING];
++		n = snprintf(buf + off, cap - off, "EXIT %llu pid=%d status=%d\n",
++		    (unsigned long long)e->tick, e->pid, e->status);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++	h = __atomic_load_n(&xy_evt_head, __ATOMIC_RELAXED);
++	start = (h > XY_EVT_RING) ? h - XY_EVT_RING : 0u;
++	for (i = start; i < h && off < cap; i++) {
++		struct xy_evt_event *e = &xy_evt_ring[i % XY_EVT_RING];
++		n = snprintf(buf + off, cap - off, "EVT ch=%d %llu pid=%d arg=%llx\n",
++		    e->channel, (unsigned long long)e->tick, e->pid,
++		    (unsigned long long)e->arg);
++		if (n < 0 || (size_t)n >= cap - off) {
++			break;
++		}
++		off += (size_t)n;
++	}
++
++	{
++		uint32_t seq = __atomic_load_n(&xy_dline_seq, __ATOMIC_RELAXED);
++		uint32_t first_seq = xy_dline_printed;
++		uint32_t k;
++		if (seq - first_seq > XY_DLINE_SLOTS) {
++			first_seq = seq - XY_DLINE_SLOTS;
++		}
++		for (k = first_seq; k < seq && off + 160 < cap; k++) {
++			const char *t = xy_dline[k % XY_DLINE_SLOTS];
++			size_t tl = strlen(t);
++			if (off + tl + 32 >= cap) {
++				break;
++			}
++			n = snprintf(buf + off, cap - off, "DLINE #%u\n%s\n", k, t);
++			if (n > 0 && (size_t)n < cap - off) {
++				off += (size_t)n;
++			}
++		}
++		xy_dline_printed = seq;
++	}
++	{
++		uint32_t seq = __atomic_load_n(&xy_kmsg_head, __ATOMIC_RELAXED);
++		uint32_t first_seq = xy_kmsg_printed;
++		uint32_t shown = 0;
++		uint32_t k;
++		if (seq - first_seq > XY_KMSG_SLOTS) {
++			first_seq = seq - XY_KMSG_SLOTS;
++		}
++		for (k = first_seq; k < seq && off + 300 < cap && shown < 24u; k++, shown++) {
++			const char *t = xy_kmsg[k % XY_KMSG_SLOTS];
++			n = snprintf(buf + off, cap - off, "KMSG #%u %s\n", k, t);
++			if (n > 0 && (size_t)n < cap - off) {
++				off += (size_t)n;
++			}
++		}
++		xy_kmsg_printed = seq;
++	}
++	{
++		uint32_t slot = round_no % XY_LOG_SLOTS;
++		uint64_t rel = 1u + (uint64_t)slot * XY_LOG_SLOT_BLOCKS;
++		if (!native_ufs_log_write(rel, XY_LOG_SLOT_BLOCKS, buf)) {
++			return 0;
++		}
++	}
++	xy_write_header(round_no, now, procs, sysn, blkn);
++	native_ufs_log_sync();
++	return procs;
++}
++
++static void
++xy_log_thread(void *arg, wait_result_t result)
++{
++	const char *why = NULL;
++	uint64_t first = 0, blocks = 0;
++	uint32_t round_no;
++
++	(void)arg;
++	(void)result;
++	{
++		uint32_t shift = 0;
++		uint32_t ignore = 0;
++		if (PE_parse_boot_argn("xy-panic-shift", &shift, sizeof(shift))) {
++			__atomic_store_n(&xuanyuan_panic_shift, shift & 3u, __ATOMIC_RELEASE);
++		}
++		if (PE_parse_boot_argn("xy-ignore-critical-exit", &ignore, sizeof(ignore))) {
++			__atomic_store_n(&xuanyuan_ignore_critical_exit_flag, ignore,
++			    __ATOMIC_RELEASE);
++		}
++	}
++	if (!native_ufs_log_open || !native_ufs_log_write || !native_ufs_log_sync) {
++		return;
++	}
++	for (unsigned open_attempt = 0; ; open_attempt++) {
++		if (native_ufs_log_open(&first, &blocks, &why) &&
++		    blocks >= XY_LOG_SLOTS * XY_LOG_SLOT_BLOCKS) {
++			break;
++		}
++		if (open_attempt >= 900u) {
++			return;
++		}
++		assert_wait_timeout((event_t)&xy_started, THREAD_UNINT, 1000000u, 1000000u);
++		thread_block(THREAD_CONTINUE_NULL);
++	}
++	xy_first_lba = first;
++	xy_blocks = blocks;
++	__atomic_store_n(&xy_enabled, 1u, __ATOMIC_RELEASE);
++
++	for (round_no = 1; round_no <= XY_LOG_MAX_ROUNDS; round_no++) {
++		xy_round_text(round_no, mach_absolute_time());
++		assert_wait_timeout((event_t)&xy_started, THREAD_UNINT,
++		    XY_LOG_ROUND_MS, 1000000u);
++		thread_block(THREAD_CONTINUE_NULL);
++	}
++	for (;;) {
++		assert_wait_timeout((event_t)&xy_started, THREAD_UNINT,
++		    60000u, 1000000u);
++		thread_block(THREAD_CONTINUE_NULL);
++	}
++}
++
++static void
++xy_start(void)
++{
++	thread_t thread = (thread_t)0;
++
++	if (kernel_thread_start_priority((thread_continue_t)xy_log_thread, NULL,
++	    46 /* BASEPRI_BACKGROUND */, &thread) == KERN_SUCCESS) {
++		thread_deallocate(thread);
++	}
++}
++
++
++static unsigned xy_p1_code, xy_p1_count;
++static int xy_p1_error;
++static unsigned xy_p1_fcntl_fd, xy_p1_fcntl_cmd, xy_p1_fcntl_n;
++static uint64_t xy_p1_last_block;
++static unsigned xy_p1_block_n;
++static uint64_t xy_p1_sig_enter, xy_p1_sig_sum_us, xy_p1_sig_max_us;
++static unsigned xy_p1_sig_n, xy_p1_sig_pending;
++static int xy_p1_sig_err;
++unsigned xuanyuan_pid1_code(void) { return xy_p1_code; }
++unsigned xuanyuan_pid1_count(void) { return xy_p1_count; }
++int xuanyuan_pid1_error(void) { return xy_p1_error; }
++unsigned xuanyuan_p1_fcntl_fd(void) { return xy_p1_fcntl_fd; }
++unsigned xuanyuan_p1_fcntl_cmd(void) { return xy_p1_fcntl_cmd; }
++unsigned xuanyuan_p1_fcntl_n(void) { return xy_p1_fcntl_n; }
++unsigned long long xuanyuan_p1_last_block(void) { return xy_p1_last_block; }
++unsigned xuanyuan_p1_block_n(void) { return xy_p1_block_n; }
++unsigned xuanyuan_p1_sig_n(void) { return xy_p1_sig_n; }
++unsigned xuanyuan_p1_sig_avg_us(void) { return xy_p1_sig_n ? (unsigned)(xy_p1_sig_sum_us / xy_p1_sig_n) : 0u; }
++unsigned xuanyuan_p1_sig_max_us(void) { return (unsigned)xy_p1_sig_max_us; }
++int xuanyuan_p1_sig_err(void) { return xy_p1_sig_err; }
++
++void
++xuanyuan_log_syscall(int pid, int code, uint64_t a0, uint64_t a1, uint64_t a2)
++{
++	if (pid == 1) {
++		xy_p1_code = (unsigned)code;
++		xy_p1_count++;
++	}
++	if (pid == 1 && code == 92) {
++		xy_p1_fcntl_fd = (unsigned)a0;
++		xy_p1_fcntl_cmd = (unsigned)a1;
++		xy_p1_fcntl_n++;
++		if ((unsigned)a1 == 97) {
++			xy_p1_sig_enter = mach_absolute_time();
++			xy_p1_sig_pending = 1;
++			xy_p1_sig_n++;
++		}
++	}
++	struct xy_sys_event *e;
++	uint32_t ring_index;
++	user_addr_t path = 0;
++	size_t copied = 0;
++
++	if (__atomic_exchange_n(&xy_started, 1u, __ATOMIC_ACQ_REL) == 0u) {
++		xy_start();
++	}
++	ring_index = __atomic_fetch_add(&xy_sys_head, 1u, __ATOMIC_RELAXED);
++	e = &xy_sys[ring_index % XY_SYS_RING];
++	e->tick = mach_absolute_time();
++	e->pid = pid;
++	e->code = code;
++	e->pad = 0;
++	e->a0 = a0;
++	e->a1 = a1;
++	e->a2 = a2;
++	e->path[0] = 0;
++	/* open = 5 (path arg0), openat = 463 (path arg1), open_nocancel = 398 (arg0),
++	 * reboot = 55 (int howto arg0, char *message arg1). */
++	if (code == 5 || code == 398) {
++		path = (user_addr_t)a0;
++	} else if (code == 463 || code == 55) {
++		path = (user_addr_t)a1;
++	} else if (code == 57) {
++		/* symlink(target, link): record "target>link" */
++		size_t used;
++		if (a0 != 0 && copyinstr((user_addr_t)a0, e->path, 28, &copied) == 0) {
++			used = strlen(e->path);
++			if (used + 2 < sizeof(e->path)) {
++				e->path[used++] = '>';
++				if (copyinstr((user_addr_t)a1, e->path + used,
++				    sizeof(e->path) - used, &copied) != 0) {
++					e->path[used] = 0;
++				}
++			}
++		}
++	} else if ((code == 4 || code == 397) && a0 <= 2 && a2 > 0 && a2 <= 59) {
++		/* stdout/stderr payloads: daemon diagnostic messages.  copyinstr also
++		 * accepts buffers without a trailing NUL (partial copy is kept). */
++		char wbuf[64];
++		size_t k, len = 0;
++		if (copyinstr((user_addr_t)a1, wbuf, (size_t)a2 + 1, &len) == 0 ||
++		    len > 0) {
++			for (k = 0; k < len && k + 1 < sizeof(e->path); k++) {
++				char c = wbuf[k];
++				e->path[k] = (c >= 32 && c < 127) ? c : '.';
++			}
++			e->path[k] = 0;
++		}
++	}
++	if (path != 0 && e->path[0] == 0 &&
++	    copyinstr(path, e->path, sizeof(e->path), &copied) != 0) {
++		e->path[0] = 0;
++	}
++	if (code == 1) {
++		/* exit(2): keep every exit even when the round dump is saturated. */
++		struct xy_exit_event *x =
++		    &xy_exit_ring[__atomic_fetch_add(&xy_exit_head, 1u, __ATOMIC_RELAXED) %
++		    XY_EXIT_RING];
++		x->tick = e->tick;
++		x->pid = pid;
++		x->status = (int)a0;
++	}
++}
++
++void
++xuanyuan_log_syscall_ret(int pid, int code, int error, uint64_t r0)
++{
++	struct xy_ret_event *e;
++	uint32_t ring_index, h, k;
++	uint64_t now, entry = 0;
++
++	if (pid == 1) {
++		xy_p1_error = error;
++		if (xy_p1_sig_pending) {
++			const uint64_t xy_now = mach_absolute_time();
++			uint64_t xy_enter_ns = 0, xy_now_ns = 0;
++			absolutetime_to_nanoseconds(xy_p1_sig_enter, &xy_enter_ns);
++			absolutetime_to_nanoseconds(xy_now, &xy_now_ns);
++			const uint64_t xy_us = (xy_now_ns - xy_enter_ns) / 1000u;
++			xy_p1_sig_sum_us += xy_us;
++			if (xy_us > xy_p1_sig_max_us) xy_p1_sig_max_us = xy_us;
++			xy_p1_sig_err = error;
++			xy_p1_sig_pending = 0;
++		}
++	}
++	now = mach_absolute_time();
++	h = __atomic_load_n(&xy_sys_head, __ATOMIC_RELAXED);
++	for (k = 1; k <= 8u && k <= h; k++) {
++		struct xy_sys_event *s = &xy_sys[(h - k) % XY_SYS_RING];
++		if (s->pid == pid && s->code == code && s->tick <= now) {
++			entry = s->tick;
++			break;
++		}
++	}
++	ring_index = __atomic_fetch_add(&xy_ret_head, 1u, __ATOMIC_RELAXED);
++	e = &xy_ret[ring_index % XY_RET_RING];
++	e->tick = now;
++	e->pid = pid;
++	e->code = code;
++	e->error = error;
++	e->r0 = r0;
++	e->dur = entry ? (now - entry) : 0;
++}
++
++void
++xuanyuan_note_display(uint64_t caller)
++{
++	struct xy_disp_event *e;
++	proc_t p;
++
++	if (__atomic_load_n(&xy_enabled, __ATOMIC_RELAXED) == 0u) {
++		return;
++	}
++	e = &xy_disp_ring[__atomic_fetch_add(&xy_disp_head, 1u, __ATOMIC_RELAXED) %
++	    XY_DISP_RING];
++	e->tick = mach_absolute_time();
++	p = (proc_t)get_bsdtask_info(current_task());
++	e->pid = p != NULL ? p->p_pid : -1;
++	e->pad = 0;
++	e->caller = caller & 0x0000FFFFFFFFFFFFULL;
++}
++
++static int
++xy_kmsg_interesting(const char *fmt)
++{
++	static const char *const words[] = {
++		"NativeLegacy", "xuanyuan", "XUANYUAN", "display", "Display",
++		"framebuffer", "Framebuffer", "IOMobileFramebuffer", "gop", "GOP",
++		"swap", "Swap", "vsync", "Vsync", "backboard", "raster", "screen",
++		"Screen", "panic", "Panic", "lockdown", "boot", "Boot", "stage",
++		"not published", "published", "XGPU", "gpu", "GPU", "pagani", "a830", "A830",
++		"Adreno", "adreno",
++	};
++	unsigned i, j;
++
++	if (fmt == NULL) {
++		return 0;
++	}
++	for (i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
++		const char *w = words[i];
++		for (j = 0; fmt[j] != 0; j++) {
++			const char *a = fmt + j;
++			unsigned k = 0;
++			while (w[k] != 0 && a[k] == w[k]) {
++				k++;
++			}
++			if (w[k] == 0) {
++				return 1;
++			}
++		}
++	}
++	return 0;
++}
++
++void
++xuanyuan_log_kmsg(const char *fmt, void *ap)
++{
++	char *dst;
++	uint32_t seq;
++	int n;
++
++	if (!xy_kmsg_interesting(fmt)) {
++		return;
++	}
++	seq = __atomic_fetch_add(&xy_kmsg_head, 1u, __ATOMIC_RELAXED);
++	dst = xy_kmsg[seq % XY_KMSG_SLOTS];
++	n = vsnprintf(dst, XY_KMSG_BYTES, fmt, (va_list)ap);
++	if (n < 0) {
++		dst[0] = 0;
++	}
++}
++
++void
++xuanyuan_note_display_state(const char *text, unsigned len)
++{
++	char *dst;
++	uint32_t seq;
++	unsigned n;
++
++	if (text == NULL || len == 0u) {
++		return;
++	}
++	seq = __atomic_fetch_add(&xy_dline_seq, 1u, __ATOMIC_RELAXED);
++	dst = xy_dline[seq % XY_DLINE_SLOTS];
++	n = len < XY_DLINE_BYTES - 1u ? len : XY_DLINE_BYTES - 1u;
++	memcpy(dst, text, n);
++	dst[n] = 0;
++}
++
++void
++xuanyuan_note_event(uint64_t channel, uint64_t arg)
++{
++	struct xy_evt_event *e;
++	proc_t p;
++
++	if (__atomic_load_n(&xy_enabled, __ATOMIC_RELAXED) == 0u) {
++		return;
++	}
++	e = &xy_evt_ring[__atomic_fetch_add(&xy_evt_head, 1u, __ATOMIC_RELAXED) %
++	    XY_EVT_RING];
++	e->tick = mach_absolute_time();
++	p = (proc_t)get_bsdtask_info(current_task());
++	e->pid = p != NULL ? p->p_pid : -1;
++	e->channel = (int)channel;
++	e->arg = arg;
++}
++
++void
++xuanyuan_log_block(unsigned long caller)
++{
++	struct xy_blk_event *e;
++	proc_t p;
++	uint32_t ring_index;
++
++	if (__atomic_load_n(&xy_enabled, __ATOMIC_RELAXED) == 0u) {
++		return;
++	}
++	p = (proc_t)get_bsdtask_info(current_task());
++	if (p == NULL || p->p_pid <= 0) {
++		return;
++	}
++	if (p->p_pid == 1) {
++		xy_p1_last_block = caller;
++		xy_p1_block_n++;
++	}
++	ring_index = __atomic_fetch_add(&xy_blk_head, 1u, __ATOMIC_RELAXED);
++	e = &xy_blk[ring_index % XY_BLK_RING];
++	e->tick = mach_absolute_time();
++	e->pid = p->p_pid;
++	e->pad = 0;
++	e->caller = (uint64_t)caller & 0x0000FFFFFFFFFFFFULL;
++}
++/* Panic records are encoded in reset time, not on storage: the UFS write window can
++ * deadlock in panic context (bh-231 showed the write never landed and the reset slipped
++ * ~46 s).  Each boot with xy-panic-shift=<n> reports four bits of ((caller >> 2) >> 4n)
++ * as 3 s of delay, plus 48 s when the caller was _panic_trap_to_debugger, so three boots
++ * reconstruct the 12 bits that locate the call site. */
++uint64_t xuanyuan_panic_delay_ticks;
++uint32_t xuanyuan_panic_shift;
++uint32_t xuanyuan_ignore_critical_exit_flag;
++
++void
++xuanyuan_panic_prepare(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
++    uint64_t caller, uint64_t fp, uint64_t source)
++{
++	uint64_t v, c = caller;
++	unsigned shift = __atomic_load_n(&xuanyuan_panic_shift, __ATOMIC_RELAXED) & 3u;
++
++	(void)fmt;
++	(void)a1;
++	(void)a2;
++	(void)a3;
++	if (source != 0) {
++		/* At _panic_trap_to_debugger entry x29 is _panic_with_options' frame:
++		 * [x29 + 8] is the saved x30, i.e. the return address into the caller of
++		 * _panic_with_options (kern_exit / kern_shutdown / IOPMrootDomain). */
++		if (fp >= 0xffff000000000000ULL && (fp & 0xfULL) == 0) {
++			uint64_t ret = *(const uint64_t *)(fp + 8);
++			ret &= 0x0000FFFFFFFFFFFFULL;
++			if (ret & 0x0000800000000000ULL) {
++				ret |= 0xFFFF000000000000ULL;
++			}
++			if (ret >= 0xffff000000000000ULL) {
++				c = ret;
++			}
++		}
++		__atomic_fetch_add(&xy_trap_prepare_calls, 1u, __ATOMIC_RELAXED);
++	} else {
++		__atomic_fetch_add(&xy_panic_prepare_calls, 1u, __ATOMIC_RELAXED);
++	}
++	v = (((c & 0x0000FFFFFFFFFFFFULL) >> 2) >> (4u * shift)) & 0xFu;
++	xuanyuan_panic_delay_ticks = v * (uint64_t)(3u * 19200000u);
++	if (source != 0) {
++		xuanyuan_panic_delay_ticks += (uint64_t)(46u * 19200000u);
++	}
++}
++
++static void
++xy_read_str(uint64_t ptr, char *dst, size_t cap)
++{
++	size_t i = 0;
++
++	dst[0] = 0;
++	if (ptr < 0xffff000000000000ULL) {
++		return;
++	}
++	while (i + 1 < cap) {
++		char c = *(const char *)(ptr + i);
++		if (c == 0) {
++			break;
++		}
++		dst[i] = (c >= 32 && c < 127) ? c : '.';
++		i++;
++	}
++	dst[i] = 0;
++}
++
++int
++xuanyuan_ignore_critical_exit(void)
++{
++	if (__atomic_load_n(&xuanyuan_ignore_critical_exit_flag, __ATOMIC_RELAXED) == 0u) {
++		return 0;
++	}
++	__atomic_fetch_add(&xuanyuan_ignore_hits, 1u, __ATOMIC_RELAXED);
++	return 1;
++}
++
++void
++xuanyuan_note_critical_exit(const char *name, int pid, int rv, int nspace,
++    uint64_t code)
++{
++	struct xy_cexit_event *e;
++	uint32_t index, i;
++
++	__atomic_fetch_add(&xuanyuan_cexit_calls, 1u, __ATOMIC_RELAXED);
++	index = __atomic_fetch_add(&xy_cexit_head, 1u, __ATOMIC_RELAXED);
++	e = &xy_cexit_ring[index % XY_CEXIT_RING];
++	e->tick = mach_absolute_time();
++	e->pid = pid;
++	e->rv = rv;
++	e->nspace = nspace;
++	e->code = code;
++	e->name[0] = 0;
++	if (name != NULL) {
++		for (i = 0; i + 1 < sizeof(e->name); i++) {
++			char c = *(const char *)((uint64_t)name + i);
++			if (c == 0) {
++				break;
++			}
++			e->name[i] = (c >= 32 && c < 127) ? c : '.';
++		}
++		e->name[i] = 0;
++	}
++}
++
++/* ---- end XUANYUAN persistent boot log ------------------------------------ */
++#pragma clang diagnostic pop
++
++
++void
++xuanyuan_log_start(void)
++{
++	if (__atomic_exchange_n(&xy_started, 1u, __ATOMIC_ACQ_REL) == 0u) {
++		xy_start();
++	}
++}
++
++void
++xuanyuan_log_flush_now(void)
++{
++	if (!__atomic_load_n(&xy_enabled, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	xy_round_text(509u, mach_absolute_time());
++}
+ extern void
+ unix_syscall(struct arm_saved_state * regs, thread_t thread_act, struct proc * proc);
+ 
+@@ -150,6 +988,12 @@ unix_syscall(
+ #endif
+ 	pid = proc_pid(proc);
+ 
++	{
++		extern void xuanyuan_log_syscall(int, int, uint64_t, uint64_t, uint64_t);
++		xuanyuan_log_syscall((int)pid, (int)code, (uint64_t)uthread->uu_arg[0],
++		    (uint64_t)uthread->uu_arg[1], (uint64_t)uthread->uu_arg[2]);
++	}
++
+ #ifdef CONFIG_IOCOUNT_TRACE
+ 	uthread->uu_iocount = 0;
+ 	uthread->uu_vpindex = 0;
+@@ -178,8 +1022,13 @@ unix_syscall(
+ #endif /* CONFIG_DEBUG_SYSCALL_REJECTION */
+ 
+ 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
+ 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
+ 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
++	{
++		extern void xuanyuan_log_syscall_ret(int, int, int, uint64_t);
++		xuanyuan_log_syscall_ret((int)pid, (int)code, (int)error,
++		    (uint64_t)uthread->uu_rval[0]);
++	}
+ 
+ #if CONFIG_MACF
+ skip_syscall:
+diff --git a/bsd/kern/kern_descrip.c b/bsd/kern/kern_descrip.c
+index 8adfaf2..d014af6 100644
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -87,6 +87,9 @@
+ #include <sys/stat.h>
+ #include <sys/ioctl.h>
+ #include <sys/fcntl.h>
++extern void kprintf(const char *fmt, ...);
++extern void absolutetime_to_nanoseconds(uint64_t, uint64_t *);
++static unsigned xy_sig_phase_n;
+ #include <sys/fsctl.h>
+ #include <sys/malloc.h>
+ #include <sys/mman.h>
+@@ -4105,6 +4108,7 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
+ 	{
+ 		struct cs_blob *blob = NULL;
+ 		struct user_fsignatures fs;
++		uint64_t xy_sig_t0 = mach_absolute_time(), xy_sig_t1 = 0, xy_sig_t2 = 0;
+ 		kern_return_t kr;
+ 		vm_offset_t kernel_blob_addr;
+ 		vm_size_t kernel_blob_size;
+@@ -4216,6 +4220,7 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
+ 				    kauth_cred_get(),
+ 				    &resid,
+ 				    p);
++			xy_sig_t1 = mach_absolute_time();
+ 				if ((error == 0) && resid) {
+ 					/* kernel_blob_size rounded to a page size, but signature may be at end of file */
+ 					memset((void *)(kernel_blob_addr + (kernel_blob_size - resid)), 0x0, resid);
+@@ -4241,6 +4246,16 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
+ 			    blob_add_flags,
+ 			    &blob,
+ 			    csblob_add_flags);
++			xy_sig_t2 = mach_absolute_time();
++			if (xy_sig_phase_n++ < 40) {
++				uint64_t xy_ns0 = 0, xy_ns1 = 0, xy_ns2 = 0;
++				absolutetime_to_nanoseconds(xy_sig_t0, &xy_ns0);
++				absolutetime_to_nanoseconds(xy_sig_t1, &xy_ns1);
++				absolutetime_to_nanoseconds(xy_sig_t2, &xy_ns2);
++				kprintf("XGPU SIGT n=%u rdwr_us=%llu add_us=%llu total_us=%llu",
++				    xy_sig_phase_n, (xy_ns1 - xy_ns0) / 1000u,
++				    (xy_ns2 - xy_ns1) / 1000u, (xy_ns2 - xy_ns0) / 1000u);
++			}
+ 
+ 			/* ubc_blob_add() has consumed "kernel_blob_addr" if it is zeroed */
+ 			if (error) {
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 5a7f6fe..c6e848e 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -389,6 +389,17 @@ struct exec_port_actions {
+ };
+ 
+ struct image_params;    /* Forward */
++extern void kprintf(const char *fmt, ...);
++static unsigned xy_exec_n, xy_spawn_n;
++extern unsigned long long xuanyuan_p1_last_block(void);
++extern unsigned xuanyuan_p1_block_n(void);
++static unsigned xy_spawn_calls;
++static int xy_spawn_last_err;
++static char xy_exec_last[72];
++static char xy_spawn_last[56];
++static void xy_trace_note_exec(const char *p) { xy_exec_n++; if (p) strlcpy(xy_exec_last, p, sizeof(xy_exec_last)); }
++static void xy_trace_note_spawn(const char *a0, const char *a1) { xy_spawn_n++; const char *s = (a1 && a1[0]) ? a1 : (a0 ? a0 : ""); strlcpy(xy_spawn_last, s, sizeof(xy_spawn_last)); }
++void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n()); }
+ static int exec_activate_image(struct image_params *imgp);
+ static int exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp);
+ static int load_return_to_errno(load_return_t lrtn);
+@@ -3128,6 +3139,10 @@ bad:
+ 	proc_transend(p, 0);
+ 
+ bad_notrans:
++
++	if (error == 0 && imgp->ip_strings) {
++		xy_trace_note_exec(imgp->ip_strings);
++	}
+ 	if (imgp->ip_strings) {
+ 		execargs_free(imgp);
+ 	}
+@@ -4372,6 +4387,7 @@ int
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+ 	proc_t p = ap;
++	xy_spawn_calls++;
+ 	user_addr_t pid = uap->pid;
+ 	int ival[2];            /* dummy retval for setpgid() */
+ 	char *subsystem_root_path = NULL;
+@@ -5142,6 +5158,22 @@ do_fork1:
+ 		should_release_proc_ref = TRUE;
+ 	}
+ 
++	if (error == 0 && uap->argv) {
++		user_addr_t xy_argv0 = 0, xy_argv1 = 0;
++		char xy_a0[64] = {0}, xy_a1[64] = {0};
++		size_t xy_len = 0;
++		if (copyin(uap->argv, &xy_argv0, sizeof(xy_argv0)) == 0) {
++			if (xy_argv0 != 0) {
++				copyinstr(xy_argv0, xy_a0, sizeof(xy_a0), &xy_len);
++			}
++			if (copyin(uap->argv + sizeof(xy_argv0), &xy_argv1, sizeof(xy_argv1)) == 0 &&
++			    xy_argv1 != 0) {
++				copyinstr(xy_argv1, xy_a1, sizeof(xy_a1), &xy_len);
++			}
++		}
++		xy_trace_note_spawn(xy_a0, xy_a1);
++	}
++
+ 	if (error == 0) {
+ 		/* process completed the exec, but may have failed after point of no return */
+ 		exec_done = TRUE;
+@@ -5768,6 +5800,7 @@ bad:
+ 	 * switch the tasks, terminating the current task without the switch would
+ 	 * result in loosing the SIGKILL status.
+ 	 */
++	xy_spawn_last_err = error;
+ 	if (task_did_exec(old_task)) {
+ 		/* Terminate the current task, since exec will start in new task */
+ 		task_terminate_internal(old_task);
+@@ -8693,6 +8722,88 @@ native_staged_apps_mkdir(proc_t p, user_addr_t scratch, const char *path)
+ 	}
+ 	return error;
+ }
++/* Bring-up: create the minimal /private/var skeleton on the empty RAM Data volume so the
++ * first launchd boot tasks (notably tzinit, which needs /private/var/db/timezone) can run.
++ * Same scratch-page layout as native_staged_apps_mkdir above; boot-arg xuanyuan-seed-data=1. */
++static int
++xuanyuan_seed_mkdir(proc_t p, user_addr_t scratch, const char *path, mode_t mode,
++    uid_t uid, gid_t gid)
++{
++	struct mkdir_args request = {.path = scratch + 0xa00, .mode = mode};
++	int32_t result = 0;
++	int error = copyout(path, request.path, strlen(path) + 1);
++	vnode_t vp = NULLVP;
++
++	if (!error) {
++		error = mkdir(p, &request, &result);
++	}
++	if (error && error != EEXIST) {
++		return error;
++	}
++	error = vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_current());
++	if (!error) {
++		struct vnode_attr va;
++		VATTR_INIT(&va);
++		VATTR_SET(&va, va_uid, uid);
++		VATTR_SET(&va, va_gid, gid);
++		VATTR_SET(&va, va_mode, mode);
++		error = vnode_setattr(vp, &va, vfs_context_current());
++		vnode_put(vp);
++	}
++	return error;
++}
++
++static void
++xuanyuan_data_seed_prepare(proc_t p, user_addr_t scratch)
++{
++	static const struct {
++		const char *path;
++		mode_t mode;
++		uid_t uid;
++		gid_t gid;
++	} dirs[] = {
++		{ "/private/var/db", 0755, 0, 0 },
++		{ "/private/var/db/timezone", 0755, 0, 0 },
++		{ "/private/var/keybags", 0755, 0, 0 },
++		{ "/private/var/run", 0755, 0, 0 },
++		{ "/private/var/log", 0755, 0, 0 },
++		{ "/private/var/tmp", 01777, 0, 0 },
++		{ "/private/var/preferences", 0755, 0, 0 },
++		{ "/private/var/root", 0700, 0, 0 },
++		{ "/private/var/root/Library", 0755, 0, 0 },
++		{ "/private/var/root/Library/Preferences", 0755, 0, 0 },
++		{ "/private/var/mobile", 0755, 501, 501 },
++		{ "/private/var/mobile/Library", 0755, 501, 501 },
++		{ "/private/var/mobile/Library/Preferences", 0755, 501, 501 },
++		{ "/private/var/mobile/tmp", 0700, 501, 501 },
++		{ "/private/var/containers", 0755, 0, 0 },
++		{ "/private/var/containers/Bundle", 0755, 0, 0 },
++		{ "/private/var/containers/Data", 0755, 0, 0 },
++		{ "/private/var/containers/Data/System", 0755, 0, 0 },
++		{ "/private/var/containers/Shared", 0755, 0, 0 },
++		{ "/private/var/containers/Shared/SystemGroup", 0755, 0, 0 },
++		{ "/private/var/containers/Temp", 0700, 0, 0 },
++	};
++	uint32_t enabled = 0;
++	unsigned i;
++	int failures = 0;
++
++	if (!PE_parse_boot_argn("xuanyuan-seed-data", &enabled, sizeof(enabled)) ||
++	    enabled != 1) {
++		return;
++	}
++	for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
++		int error = xuanyuan_seed_mkdir(p, scratch, dirs[i].path,
++		    dirs[i].mode, dirs[i].uid, dirs[i].gid);
++		if (error) {
++			failures++;
++			printf("XUANYUAN DATA seed mkdir %s error=%d\n",
++			    dirs[i].path, error);
++		}
++	}
++	printf("XUANYUAN DATA seed done failures=%d\n", failures);
++}
++
+ /* Reads to the end of the source rather than trusting a size: most of these files are compressed on the OS volume. */
+ static int
+ native_staged_apps_file(vnode_t source, const char *path, int mode, uint8_t *buffer, uint32_t chunk, vfs_context_t ctx)
+@@ -9009,6 +9120,7 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ 	if (!error) native_owner_data_stage = 4;
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
++	if (!error) xuanyuan_data_seed_prepare(p, scratch);
+ done:
+ 	if (data_root) vnode_put(data_root);
+ 	native_owner_data_status = error;
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index b1ac3ad..b403c6d 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1625,6 +1625,10 @@ exit(proc_t p, struct exit_args *uap, int *retval)
+ int
+ exit1(proc_t p, int rv, int *retval)
+ {
++
++	if (p->p_pid == 1) {
++		kprintf("XGPU LAUNCHD exit rv=%d\n", rv);
++	}
+ 	return exit1_internal(p, rv, retval, FALSE, TRUE, 0);
+ }
+ 
+@@ -1837,6 +1841,7 @@ _proc_is_fatal_reason(os_reason_t reason)
+ 	return true;
+ }
+ 
++extern void kprintf(const char *fmt, ...);
+ static TUNABLE(bool, panic_on_crash_disabled, "panic_on_crash_disabled", false);
+ 
+ static bool
+@@ -1848,6 +1853,12 @@ proc_should_trigger_panic(proc_t p, int rv)
+ 	}
+ 
+ 	if (panic_on_crash_disabled) {
++
++		{
++			char xy_proc_name[64] = {0};
++			proc_name(p->p_pid, xy_proc_name, sizeof(xy_proc_name));
++			kprintf("XGPU CRASH pid=%d rv=%d name=%s\n", p->p_pid, rv, xy_proc_name);
++		}
+ 		printf("panic-on-crash disabled via boot-arg\n");
+ 		return false;
+ 	}
+@@ -1969,6 +1980,22 @@ proc_handle_critical_exit(proc_t p, int rv)
+ 		return;
+ 	}
+ 
++	{
++		/* Bring-up record: name/pid/exit status of the critical process, and an
++		 * opt-in switch (boot argument xy-ignore-critical-exit=1) to continue
++		 * booting past the failure while a bring-up blocker is fixed. */
++		extern void xuanyuan_note_critical_exit(const char *, int, int, int,
++		    uint64_t);
++		extern int xuanyuan_ignore_critical_exit(void);
++		xuanyuan_note_critical_exit(p->p_name, proc_getpid(p), rv,
++		    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
++		    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++		if (xuanyuan_ignore_critical_exit()) {
++			boot_progress_critical_exit(proc_getpid(p), "ignored", 8);
++			return;
++		}
++	}
++
+ #if DEVELOPMENT
+ 	if (crash_behavior_test_mode) {
+ 		crash_behavior_test_would_panic = TRUE;
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index f2e883b..d1933bf 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -1477,7 +1477,7 @@ noAuxKC:
+ 	arm_vm_page_granular_RNX((vm_offset_t)&excepstack_high_guard, PAGE_MAX_SIZE, 0);
+ 
+ 	arm_vm_page_granular_ROX(segKLDB, segSizeKLD, 0, ARM64_PAGE_GUARDED);
+-	arm_vm_page_granular_RNX(segKLDDATAB, segSizeKLDDATA, 0);
++	arm_vm_page_granular_RWNX(segKLDDATAB, segSizeKLDDATA, 0);
+ 	arm_vm_page_granular_RWNX(segLINKB, segSizeLINK, 0);
+ 	arm_vm_page_granular_RWNX(segPLKLINKEDITB, segSizePLKLINKEDIT, 0); // Coalesced kext LINKEDIT segment
+ 	arm_vm_page_granular_ROX(segLASTB, segSizeLAST, ARM64_GRANULE_ALLOW_BLOCK, ARM64_PAGE_GUARDED); // __LAST may be empty, but we cannot assume this
+@@ -1581,7 +1581,7 @@ arm_vm_physmap_init(boot_args *args)
+ 	/* __KLD,__text is covered by the rorgn */
+ 	arm_vm_physmap_slide(temp_ptov_table, segKLDB, segSizeKLD, AP_RONA, 0);
+ #endif
+-	arm_vm_physmap_slide(temp_ptov_table, segKLDDATAB, segSizeKLDDATA, AP_RONA, 0);
++	arm_vm_physmap_slide(temp_ptov_table, segKLDDATAB, segSizeKLDDATA, AP_RWNA, 0);
+ 
+ 	// Early-boot data
+ 	arm_vm_physmap_slide(temp_ptov_table, segBOOTDATAB, segSizeBOOTDATA, AP_RONA, 0);
+@@ -1713,10 +1713,7 @@ arm_vm_prot_finalize(boot_args * args __unused)
+ 		*pte = ARM_PTE_EMPTY;
+ 	}
+ #endif
+-	for (vm_offset_t va = segKLDDATAB; va < (segKLDDATAB + segSizeKLDDATA); va += ARM_PGBYTES) {
+-		pt_entry_t *pte = arm_kva_to_pte(va);
+-		*pte = ARM_PTE_EMPTY;
+-	}
++	/* xuanyuan: keep __KLDDATA mapped and writable */
+ 	/* Clear the original stack mappings; these pages should be mapped through ptov_table. */
+ 	for (vm_offset_t va = segBOOTDATAB; va < (segBOOTDATAB + segSizeBOOTDATA); va += ARM_PGBYTES) {
+ 		pt_entry_t *pte = arm_kva_to_pte(va);
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index c3b6ac2..7c840b6 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -269,6 +269,8 @@ const char *debugger_message = NULL;
+ unsigned long debugger_panic_caller = 0;
+ const char *debugger_panic_initiator = "";
+ 
++extern void xuanyuan_log_kmsg(const char *fmt, va_list ap);
++extern void xuanyuan_log_flush_now(void);
+ void panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args,
+     unsigned int reason, void *ctx, uint64_t panic_options_mask, void *panic_data,
+     unsigned long panic_caller, const char *panic_initiator) __dead2 __printflike(1, 0);
+@@ -1108,6 +1110,14 @@ panic(const char *str, ...)
+ 	va_list panic_str_args;
+ 
+ 	va_start(panic_str_args, str);
++
++	{
++		va_list xy_panic_args;
++		va_copy(xy_panic_args, panic_str_args);
++		xuanyuan_log_kmsg(str, xy_panic_args);
++		va_end(xy_panic_args);
++		xuanyuan_log_flush_now();
++	}
+ 	panic_trap_to_debugger(str, &panic_str_args, 0, NULL, 0, NULL, (unsigned long)(char *)__builtin_return_address(0), NULL);
+ 	va_end(panic_str_args);
+ }
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index 2fc6931..52b946a 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -881,6 +881,9 @@ vprintf_internal(const char *fmt, va_list ap_in, void *caller)
+ 
+ 		va_list ap;
+ 		va_copy(ap, ap_in);
++		/* XUANYUAN: capture selected kprintf lines for the persistent boot log. */
++		extern void xuanyuan_log_kmsg(const char *fmt, void *ap);
++		xuanyuan_log_kmsg(fmt, ap_in);
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index b2aae03..df3227e 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -3876,6 +3876,10 @@ thread_block_reason(
+ 	void                            *parameter,
+ 	ast_t                           reason)
+ {
++	{
++		extern void xuanyuan_log_block(unsigned long);
++		xuanyuan_log_block((unsigned long)__builtin_return_address(0));
++	}
+ 	thread_t        self = current_thread();
+ 	processor_t     processor;
+ 	thread_t        new_thread;
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+index fea9411..138da9c 100644
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -106,6 +106,11 @@ kprintf(const char *fmt, ...)
+ 	va_list         listp2;
+ 	boolean_t       state;
+ 	void           *caller = __builtin_return_address(0);
++	extern void xuanyuan_log_kmsg(const char *fmt, void *ap);
++	va_list xyg;
++	va_start(xyg, fmt);
++	xuanyuan_log_kmsg(fmt, xyg);
++	va_end(xyg);
+ 
+ 	if (!disable_serial_output && !disable_kprintf_output) {
+ 		va_start(listp, fmt);

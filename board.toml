@@ -30,7 +30,7 @@ source = "device:dts/xuanyuan.dts"
 include_dirs = ["soc:dts"]
 
 [payload.adt]
-owned_memory_size = "0x200000000"
+owned_memory_size = "0x300000000"
 chip_id = "8160"
 packed_data_ramdisk = true
 

@@ -1,0 +1,70 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 3c6793a..da97aa5 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -398,6 +398,10 @@ extern unsigned xuanyuan_p1_refwait_n(void);
+ extern unsigned long long xuanyuan_p1_abort_ns(void);
+ extern unsigned long long xuanyuan_p1_abort_code(void);
+ extern unsigned xuanyuan_p1_abort_n(void);
++extern unsigned xuanyuan_p1_exit_ns(void);
++extern unsigned long long xuanyuan_p1_exit_code(void);
++extern unsigned xuanyuan_p1_exit_n(void);
++extern const char *xuanyuan_p1_exit_desc(void);
+ extern unsigned xuanyuan_p1_block_n(void);
+ static unsigned xy_spawn_calls;
+ static int xy_spawn_last_err;
+@@ -405,7 +409,9 @@ static char xy_exec_last[72];
+ static char xy_spawn_last[56];
+ static void xy_trace_note_exec(const char *p) { xy_exec_n++; if (p) strlcpy(xy_exec_last, p, sizeof(xy_exec_last)); }
+ static void xy_trace_note_spawn(const char *a0, const char *a1) { xy_spawn_n++; const char *s = (a1 && a1[0]) ? a1 : (a0 ? a0 : ""); strlcpy(xy_spawn_last, s, sizeof(xy_spawn_last)); }
+-void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u refp=%d refev=%llx refn=%u abns=%llx abcode=%llx abn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n(), xuanyuan_p1_refwait_pid(), xuanyuan_p1_refwait_ev(), xuanyuan_p1_refwait_n(), xuanyuan_p1_abort_ns(), xuanyuan_p1_abort_code(), xuanyuan_p1_abort_n()); }
++void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u refp=%d refev=%llx refn=%u abns=%llx abcode=%llx abn=%u exns=%u excode=%llx exn=%u exd=%s", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n(), xuanyuan_p1_refwait_pid(), xuanyuan_p1_refwait_ev(), xuanyuan_p1_refwait_n(), xuanyuan_p1_abort_ns(), xuanyuan_p1_abort_code(), xuanyuan_p1_abort_n(),
++    xuanyuan_p1_exit_ns(), xuanyuan_p1_exit_code(), xuanyuan_p1_exit_n(),
++    xuanyuan_p1_exit_desc()); }
+ static int exec_activate_image(struct image_params *imgp);
+ static int exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp);
+ static int load_return_to_errno(load_return_t lrtn);
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index b403c6d..5522eed 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1622,6 +1622,15 @@ exit(proc_t p, struct exit_args *uap, int *retval)
+  * to zombie, and unlink proc from allproc and parent's lists.  Save exit
+  * status and rusage for wait().  Check for child processes and orphan them.
+  */
++static uint32_t xy_evi_ns;
++static unsigned long long xy_evi_code;
++static unsigned xy_evi_n;
++static char xy_evi_desc[96];
++const char *xuanyuan_p1_exit_desc(void) { return xy_evi_desc; }
++unsigned xuanyuan_p1_exit_ns(void) { return xy_evi_ns; }
++unsigned long long xuanyuan_p1_exit_code(void) { return xy_evi_code; }
++unsigned xuanyuan_p1_exit_n(void) { return xy_evi_n; }
++
+ int
+ exit1(proc_t p, int rv, int *retval)
+ {
+@@ -1647,6 +1656,23 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+     int jetsam_flags, struct os_reason *exit_reason)
+ {
+ 	thread_t self = current_thread();
++	if (p->p_pid == 1) {
++		extern char *exit_reason_get_string_desc(os_reason_t);
++		if (exit_reason != OS_REASON_NULL) {
++			char *xy_desc = exit_reason_get_string_desc(exit_reason);
++			unsigned xy_i = 0;
++			xy_evi_ns = exit_reason->osr_namespace;
++			xy_evi_code = (unsigned long long)exit_reason->osr_code;
++			if (xy_desc != NULL) {
++				for (; xy_desc[xy_i] != 0 && xy_i < sizeof(xy_evi_desc) - 1; xy_i++) {
++					char xy_c = xy_desc[xy_i];
++					xy_evi_desc[xy_i] = (xy_c == '\n' || xy_c == '\r') ? ' ' : xy_c;
++				}
++			}
++			xy_evi_desc[xy_i] = 0;
++			xy_evi_n = 1;
++		}
++	}
+ 	struct task *task = proc_task(p);
+ 	struct uthread *ut;
+ 	int error = 0;

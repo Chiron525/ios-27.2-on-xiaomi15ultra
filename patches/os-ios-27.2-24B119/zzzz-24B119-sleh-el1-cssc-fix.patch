@@ -1,0 +1,32 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -917,6 +917,7 @@
+ 	{
+ 		uint32_t sp1_instr = *((uint32_t*)get_saved_state_pc(state));
+ 		if (xy_emulate_t8160_undef(state, sp1_instr, false)) {
++			__asm__ volatile("msr SPSel, #1" ::: "memory");
+ 			return;
+ 		}
+ #if (DEVELOPMENT || DEBUG)
+@@ -1434,9 +1435,18 @@
+ 	mach_msg_type_number_t     numcodes  = 2;
+ 	uint32_t                   instr     = 0;
+ 
+-	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
+-	if (xy_emulate_t8160_undef(state, instr, !PSR64_IS_KERNEL(get_saved_state_cpsr(state)))) {
+-		return;
++	{
++		bool xy_is_user = !PSR64_IS_KERNEL(get_saved_state_cpsr(state));
++		uint32_t xy_instr = 0;
++		if (xy_is_user) {
++			COPYIN(get_saved_state_pc(state), (char *)&xy_instr, sizeof(xy_instr));
++		} else {
++			xy_instr = *(const uint32_t *)get_saved_state_pc(state);
++		}
++		if (xy_emulate_t8160_undef(state, xy_instr, xy_is_user)) {
++			return;
++		}
++		instr = xy_instr;
+ 	}
+ 
+ #if CONFIG_DTRACE

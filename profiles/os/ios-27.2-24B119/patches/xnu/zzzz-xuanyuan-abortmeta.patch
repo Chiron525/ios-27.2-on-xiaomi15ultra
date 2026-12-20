@@ -1,0 +1,53 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index b742347..b9aa3b0 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -501,7 +501,13 @@ int xuanyuan_pid1_error(void) { return xy_p1_error; }
+ unsigned xuanyuan_p1_fcntl_fd(void) { return xy_p1_fcntl_fd; }
+ unsigned xuanyuan_p1_fcntl_cmd(void) { return xy_p1_fcntl_cmd; }
+ unsigned xuanyuan_p1_fcntl_n(void) { return xy_p1_fcntl_n; }
++static uint64_t xy_p1_abort_ns;
++static uint64_t xy_p1_abort_code;
++static unsigned xy_p1_abort_n;
+ unsigned long long xuanyuan_p1_last_block(void) { return xy_p1_last_block; }
++unsigned long long xuanyuan_p1_abort_ns(void) { return xy_p1_abort_ns; }
++unsigned long long xuanyuan_p1_abort_code(void) { return xy_p1_abort_code; }
++unsigned xuanyuan_p1_abort_n(void) { return xy_p1_abort_n; }
+ void xuanyuan_note_refwait(uint64_t event, int target)
+ {
+ 	xy_p1_ref_wait_ev = event;
+@@ -520,6 +526,11 @@ int xuanyuan_p1_sig_err(void) { return xy_p1_sig_err; }
+ void
+ xuanyuan_log_syscall(int pid, int code, uint64_t a0, uint64_t a1, uint64_t a2)
+ {
++	if (pid == 1 && code == 521) {
++		xy_p1_abort_ns = a0;
++		xy_p1_abort_code = a1;
++		xy_p1_abort_n++;
++	}
+ 	if (pid == 1) {
+ 		xy_p1_code = (unsigned)code;
+ 		xy_p1_count++;
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 3cba0d2..3c6793a 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -395,6 +395,9 @@ extern unsigned long long xuanyuan_p1_last_block(void);
+ extern int xuanyuan_p1_refwait_pid(void);
+ extern unsigned long long xuanyuan_p1_refwait_ev(void);
+ extern unsigned xuanyuan_p1_refwait_n(void);
++extern unsigned long long xuanyuan_p1_abort_ns(void);
++extern unsigned long long xuanyuan_p1_abort_code(void);
++extern unsigned xuanyuan_p1_abort_n(void);
+ extern unsigned xuanyuan_p1_block_n(void);
+ static unsigned xy_spawn_calls;
+ static int xy_spawn_last_err;
+@@ -402,7 +405,7 @@ static char xy_exec_last[72];
+ static char xy_spawn_last[56];
+ static void xy_trace_note_exec(const char *p) { xy_exec_n++; if (p) strlcpy(xy_exec_last, p, sizeof(xy_exec_last)); }
+ static void xy_trace_note_spawn(const char *a0, const char *a1) { xy_spawn_n++; const char *s = (a1 && a1[0]) ? a1 : (a0 ? a0 : ""); strlcpy(xy_spawn_last, s, sizeof(xy_spawn_last)); }
+-void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u refp=%d refev=%llx refn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n(), xuanyuan_p1_refwait_pid(), xuanyuan_p1_refwait_ev(), xuanyuan_p1_refwait_n()); }
++void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u refp=%d refev=%llx refn=%u abns=%llx abcode=%llx abn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n(), xuanyuan_p1_refwait_pid(), xuanyuan_p1_refwait_ev(), xuanyuan_p1_refwait_n(), xuanyuan_p1_abort_ns(), xuanyuan_p1_abort_code(), xuanyuan_p1_abort_n()); }
+ static int exec_activate_image(struct image_params *imgp);
+ static int exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp);
+ static int load_return_to_errno(load_return_t lrtn);

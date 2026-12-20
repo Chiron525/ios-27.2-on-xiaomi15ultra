@@ -1,0 +1,2890 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "1aaf47dbc73650e3f9d967b3faf3a3d2c6cc880fe15fcf0296769963423ce59e",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000b2edf28",
+      "original_size": 32,
+      "original_sha256": "e70e74087d15950f6d653a8c12e0f94d6e1f52df3029a5c79731e3d28426d67d",
+      "native_symbol": "__ZNK11OSMetaClass19instanceConstructedEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d41ec (exact-shape+strings): Atomic increment of instanceCount at +0x24; on zero-to-one follows superClassLink at +0x10 and repeats. Native uses OSIncrementAtomic, origi"
+    },
+    {
+      "original": "0xfffffe000b2f00b4",
+      "original_size": 100,
+      "original_sha256": "2f0c7dd78d5cc5136a225d0f94cf73c9ed1c78f29e2dd0191c529f30beffb4e7",
+      "native_symbol": "_OSObject_typed_operator_new",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d6378 (exact-shape+strings): Compares size x1 against the low 24 bits of ktv->kt_size at +0x2c, selects kalloc_type_impl_external with flags 4 or kalloc_ext, then accoun"
+    },
+    {
+      "original": "0xfffffe000b2f0118",
+      "original_size": 100,
+      "original_sha256": "09196aa22d98fb72fbdddd983daf8ec7bce10cfdb258caf1428c9f7af9f81e91",
+      "native_symbol": "_OSObject_typed_operator_delete",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d63dc (exact-shape+strings): Null-checks x1, compares size x2 against ktv->kt_size at +0x2c, selects typed free or kfree_ext and subtracts size from allocation accountin"
+    },
+    {
+      "original": "0xfffffe000ac5e918",
+      "original_size": 84,
+      "original_sha256": "671a6a8571f69da6b7d452adb1d851a0e630b52c49be997854dfb64b712d5916",
+      "native_symbol": "_lck_rw_unlock_shared",
+      "evidence": "Migrated from 24A446 0xfffffe000ad46088 (exact-shape+strings): Calls lck_rw_done, requires mode 1, otherwise panics with lck_rw_unlock_shared() and lock_rw_old.c. Native development image adds owner asse"
+    },
+    {
+      "original": "0xfffffe000ac5e96c",
+      "original_size": 84,
+      "original_sha256": "4dde6fbd012310a46cb254f62804ed4cf9199fe6920c5e4f921155e51c1d1be2",
+      "native_symbol": "_lck_rw_unlock_exclusive",
+      "evidence": "Migrated from 24A446 0xfffffe000ad460dc (exact-shape+strings): Calls lck_rw_done, requires mode 2, otherwise panics with lck_rw_unlock_exclusive() and lock_rw_old.c. Native development image adds owner a"
+    },
+    {
+      "original": "0xfffffe000b35b2d8",
+      "original_size": 28,
+      "original_sha256": "28ffb78498945416104cb92bb6fd144fa9ac2e96d607377887501135db0f1534",
+      "native_symbol": "_IOMallocTypeImpl",
+      "evidence": "Migrated from 24A446 0xfffffe000b44153c (exact-shape+strings): Tests kt_flags bit 0x10 at +0x28, selects Z_ZERO=4 with or without Z_NOFAIL=0x8000, then calls kalloc_type_impl_external. Source: IOLib.cpp "
+    },
+    {
+      "original": "0xfffffe000b35b990",
+      "original_size": 24,
+      "original_sha256": "89ad1c0ad87084a4bd17f2c99b16e9519aebb0741712ae71c7345bdfdb43ed49",
+      "native_symbol": "_IOMallocTypeVarImpl",
+      "evidence": "Migrated from 24A446 0xfffffe000b441bf4 (exact-shape+strings): Tags the view in x0 with bit 1 and calls kalloc_ext with size in x1, flags 0x1f1004 and null site. Source: IOLib.cpp IOMallocTypeVarImpl and"
+    },
+    {
+      "original": "0xfffffe000b473aa4",
+      "original_size": 36,
+      "original_sha256": "b7be7a6ac3f71772376fb42a171eab27865a86729eaa52e04ed79eb19fba5b36",
+      "native_symbol": "_PE_parse_boot_argn",
+      "evidence": "Migrated from 24A446 0xfffffe000b559ae8 (exact-shape+strings): Reorders caller name/buffer/length into x1/x2/x3, obtains PE_state.bootArgs->CommandLine at +0x6c and passes allow_prefix=0 to the parser. N"
+    },
+    {
+      "original": "0xfffffe000ae70538",
+      "original_size": 40,
+      "original_sha256": "f2870d72e5b1d279b0dbc96d0906f4fae80c28f6b8693a5ae036c2cf9bb37cf1",
+      "native_symbol": "_vnode_mount",
+      "evidence": "Migrated from 24A446 0xfffffe000af57664 (exact-shape+strings): Loads vnode.v_mount at +0xd8 and authenticates with address diversity 0xd6ef; returns zero for null. Native has the same field and discrimin"
+    },
+    {
+      "original": "0xfffffe000b35c270",
+      "original_size": 60,
+      "original_sha256": "e39eb5e8384d58da0b40deffad1375ec8f55903080cc2b305c969f5f0801a308",
+      "native_symbol": "_IOLockFree",
+      "evidence": "Migrated from 24A446 0xfffffe000b4424d4 (exact-shape+strings): Destroys mutex with IOLockGroup then frees the typed mutex allocation. Native delegates both operations to lck_mtx_free, matching IOLocks.cp"
+    },
+    {
+      "original": "0xfffffe000b2ecb8c",
+      "original_size": 44,
+      "original_sha256": "3971e56900712fa76cce868f1185032e7962503cdd820fbef04fb9e07fec3312",
+      "native_symbol": "__ZN15OSMetaClassBase9_ptmf2ptfEPKS_MS_FvvE",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d2e50 (exact-shape+strings): Nonzero member pointer x1 is authenticated with type discriminator 0xa83d and resigned with function discriminator 0x4a27. Native uses the s"
+    },
+    {
+      "original": "0xfffffe000ae6fc20",
+      "original_size": 72,
+      "original_sha256": "383ddbca944b5809b2ec8926d045b39801a5d0e17a8b87bfc6b671e567d8ba91",
+      "native_symbol": "_vfs_context_proc",
+      "evidence": "Migrated from 24A446 0xfffffe000af56da4 (exact-shape+strings): Masks vfs context thread tag bit 0, obtains its BSD task when present, otherwise returns current_thread_ro()->tro_proc or kernproc. Native v"
+    },
+    {
+      "original": "0xfffffe000ac5ba04",
+      "original_size": 88,
+      "original_sha256": "31d4ab78bacdc4cc5efab8e8dede20c3a339bf07afb7ef4bbc9ad47e2daa96a6",
+      "native_symbol": "_lck_mtx_init",
+      "evidence": "Migrated from 24A446 0xfffffe000ad431a4 (exact-shape+strings): Initializes the type/group header with 0x22000000, zeroes mutex state and references the lock group. Native lck_mtx_init performs the same i"
+    },
+    {
+      "original": "0xfffffe000ac5d12c",
+      "original_size": 140,
+      "original_sha256": "ca69ebeb97637a90301a5362662f29f94dba64e6a3df8a62e2d3acbb2fac83b2",
+      "native_symbol": "_lck_rw_init",
+      "evidence": "Migrated from 24A446 0xfffffe000ad448bc (exact-shape+strings): Initializes the legacy RW lock layout with sleep/debug flag bits 2/0x40 and the lock-group RW count. Match the C _lck_rw_init from lock_rw_o"
+    },
+    {
+      "original": "0xfffffe000b38c638",
+      "original_size": 320,
+      "original_sha256": "b8d54e5409bdef5a6fcf8f361594137011f1a3293157c5eeee35700bfe8d4da6",
+      "native_symbol": "__ZN9IOService15serviceMatchingEPKcP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b472934 (exact-shape+strings): Converts the char string using OSSymbol::withCString and withString, creates/updates a dictionary under IOProviderClass, and releases the te"
+    },
+    {
+      "original": "0xfffffe000ac13c84",
+      "original_size": 100,
+      "original_sha256": "80f7282667b612463fa657ea3cd44cd84e54c9782f53ab502064014d3854b473",
+      "native_symbol": "_kdp_register_callout",
+      "evidence": "Migrated from 24A446 0xfffffe000acfc3a4 (exact-shape+strings): Allocates a callout record with zalloc_permanent and links it onto the kdp callout list; same call as the reference kdp_register_callout. Po"
+    },
+    {
+      "original": "0xfffffe000b19bb84",
+      "original_size": 128,
+      "original_sha256": "6a60420abb167cd0490c14ac86d48fd70d4112284df11dde1489d7b4921c0078",
+      "native_symbol": "_sysctl_handle_opaque",
+      "evidence": "Migrated from 24A446 0xfffffe000b281f18 (exact-shape+strings): Calls req->oldfunc (SYSCTL_OUT of arg1/arg2), then req->newfunc when req->newptr is set (SYSCTL_IN). Source: bsd/kern/kern_newsysctl.c sysct"
+    },
+    {
+      "original": "0xfffffe000b3c0d60",
+      "original_size": 40,
+      "original_sha256": "9128c527e2274be1c86889c9e538f6a2b1041517fd46c2d71a00945e22450866",
+      "native_symbol": "__ZN12IODMACommand12OutputHost32EPS_NS_9Segment64EPvj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a715c (exact-shape+strings): Stores the 32-bit address and length unswapped at segments[index] and returns true; OutputHost32 and OutputLittle32 have this body on a litt"
+    },
+    {
+      "original": "0xfffffe000b3c3e90",
+      "original_size": 40,
+      "original_sha256": "7b4649bc8eb8ed3ae87fb5efc6a734390f930bb9ee32b58efc1482d1265ef750",
+      "native_symbol": "__ZN12IODMACommand12OutputHost64EPS_NS_9Segment64EPvj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4aa2a8 (exact-shape+strings): Stores the 64-bit address and length unswapped at segments[index] and returns true; OutputHost64 and OutputLittle64 have this body on a litt"
+    },
+    {
+      "original": "0xfffffe000b1b9b88",
+      "original_size": 80,
+      "original_sha256": "a3f530d39af28ef4ea1cd11e4dc94ecf28d2737e5dc9c7125214308264b30e93",
+      "native_symbol": "_enable_developer_mode",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0334 (exact-shape+strings): kern_codesigning.c source order between secure_channel_shared_page and developer_mode_state; TXM wrapper in original, XNU body in native Por"
+    },
+    {
+      "original": "0xfffffe000b1b9bd8",
+      "original_size": 80,
+      "original_sha256": "4e99366350e62ef486e85d8d17359dfdec7df6c65f63c7743d649d4f75780a08",
+      "native_symbol": "_disable_developer_mode",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0384 (exact-shape+strings): kern_codesigning.c source order after enable_developer_mode, before developer_mode_state Ported from 0xfffffe000ad16970: identical masked in"
+    },
+    {
+      "original": "0xfffffe000b1b9ccc",
+      "original_size": 64,
+      "original_sha256": "d86db2ac2413609aad06eb2a7d0c6a21a2a2d87cd4f48fd87962a9af23c25d7d",
+      "native_symbol": "_restricted_execution_mode_enable",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0478 (exact-shape+strings): kern_codesigning.c source order after extended_research_mode_state Ported from 0xfffffe000ad16a64: identical masked instruction shape and st"
+    },
+    {
+      "original": "0xfffffe000b1b9d0c",
+      "original_size": 44,
+      "original_sha256": "60d3c91a54fc2fc4ae1be576816628a085fddde968c47fccff3bcd26640c5269",
+      "native_symbol": "_restricted_execution_mode_state",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a04b8 (exact-shape+strings): kern_codesigning.c source order after restricted_execution_mode_enable Ported from 0xfffffe000ad16aa4: identical masked instruction shape an"
+    },
+    {
+      "original": "0xfffffe000b1b9d38",
+      "original_size": 72,
+      "original_sha256": "19ceae774bd7f6bb43dadcd6df5a6c442ddaca07affafea6ae5ef412a89bb076",
+      "native_symbol": "_update_csm_device_state",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a04e4 (exact-shape+strings): kern_codesigning.c source order after restricted_execution_mode_state Ported from 0xfffffe000ad16ad0: identical masked instruction shape and"
+    },
+    {
+      "original": "0xfffffe000b1b9d80",
+      "original_size": 100,
+      "original_sha256": "ccaac8a322b4e1014d15f5c4cac86d283c36507e87178f6eb777615dbc390af0",
+      "native_symbol": "_complete_security_boot_mode",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a052c (exact-shape+strings): kern_codesigning.c source order after update_csm_device_state Ported from 0xfffffe000ad16b18: identical masked instruction shape and strings"
+    },
+    {
+      "original": "0xfffffe000ad57550",
+      "original_size": 44,
+      "original_sha256": "bc74c5dddea0fba3483910e52839bb71601ab89dbf3f4b14b63eb85d28acc4c8",
+      "native_symbol": "_upl_page_present",
+      "evidence": "Migrated from 24A446 0xfffffe000ae462d0 (exact-shape+strings): Returns upl[index].phys_addr != 0; osfmk/vm/vm_pageout.c upl_page_present. Ported from 0xfffffe000a8e93a0: identical masked instruction shap"
+    },
+    {
+      "original": "0xfffffe000ad5e9d0",
+      "original_size": 56,
+      "original_sha256": "f1af82d101a3cacbfbc14ce825902314c70e6f3d1ad52658a000d193bb6e36d3",
+      "native_symbol": "_upl_dirty_page",
+      "evidence": "Migrated from 24A446 0xfffffe000ae462fc (exact-shape+strings): Tests bit 2 (dirty) of the UPL flags word after the phys_addr check; vm_pageout.c upl_dirty_page. Ported from 0xfffffe000a8e93cc: identical "
+    },
+    {
+      "original": "0xfffffe000ad5ea08",
+      "original_size": 60,
+      "original_sha256": "0c1008028891282d605d4c849d5df26b495a581d2026d819f28ccdf546388839",
+      "native_symbol": "_upl_valid_page",
+      "evidence": "Migrated from 24A446 0xfffffe000ae3ee30 (exact-shape+strings): Returns the inverse of bit 1 (absent) of the UPL flags word; vm_pageout.c upl_valid_page. Ported from 0xfffffe000a8e9404: identical masked i"
+    },
+    {
+      "original": "0xfffffe000acd4fa0",
+      "original_size": 60,
+      "original_sha256": "d1b0dc2cd7cd36d2ed4324f9c0bf1260ad352278da73dfb37ff712c9435be76b",
+      "native_symbol": "_mach_to_bsd_errno",
+      "evidence": "Migrated from 24A446 0xfffffe000adbcfe0 (exact-shape+strings): Table lookup of kern_return_t returning EIO above 56; osfmk/kern/bsd_kern.c mach_to_bsd_errno. Ported from 0xfffffe000a868a20: identical mas"
+    },
+    {
+      "original": "0xfffffe000ae74dc4",
+      "original_size": 108,
+      "original_sha256": "b5bde471cac969987528578118010769fdfc5257549699e2c93e417106da2e27",
+      "native_symbol": "_VNOP_GETXATTR",
+      "evidence": "Migrated from 24A446 0xfffffe000af5bef0 (exact-shape+strings): Builds vnop_getxattr_args and calls v_op[vnop_getxattr_desc.vdesc_offset]; bsd/vfs/kpi_vfs.c VNOP_GETXATTR. Ported from 0xfffffe000a9ed508: "
+    },
+    {
+      "original": "0xfffffe000ae1b1b0",
+      "original_size": 148,
+      "original_sha256": "048cefae23afa4d1d03353f364fd353de676460c872900a8a1a6a35dc3add041",
+      "native_symbol": "_buf_bawrite",
+      "evidence": "Migrated from 24A446 0xfffffe000af021c0 (exact-shape+strings): Inlined bawrite_internal(bp, 1): vnode_waitforwrites with VNODE_ASYNC_THROTTLE and the buf_bawrite message, sets B_ASYNC, then VNOP_BWRITE; "
+    },
+    {
+      "original": "0xfffffe000ade06f0",
+      "original_size": 60,
+      "original_sha256": "b2abba24172aa23b5c8b4a6573d9aa3f23a7a0a65a3328d891d0ff84d882bac8",
+      "native_symbol": "_ml_cpu_signal",
+      "evidence": "Migrated from 24A446 0xfffffe000aec669c (exact-shape+strings): Compares the MPIDR cluster of the target with this CPU and writes S3_5_C15_C0_0 or S3_5_C15_C0_1 with the immediate IPI type; ml_cpu_signal "
+    },
+    {
+      "original": "0xfffffe000ae753cc",
+      "original_size": 76,
+      "original_sha256": "4022ddaa2326063cb243e0e36549ae4269d7229b11e170d2f23ad4d7133d7a22",
+      "native_symbol": "_need_fsevent",
+      "evidence": "Migrated from 24A446 0xfffffe000af5c4f8 (exact-shape+strings): Rejects types outside FSE_MAX_EVENTS with no watcher and VT_DEVFS vnodes; bsd/vfs/vfs_fsevents.c need_fsevent. Ported from 0xfffffe000a9edb1"
+    },
+    {
+      "original": "0xfffffe000b40e360",
+      "original_size": 400,
+      "original_sha256": "6033a9c38a69c7046268b2e24705085e28ca118368f83ad10057b8d107521a9e",
+      "native_symbol": "_IOCircularDataQueueEnqueue",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f49a0 (exact-shape+strings): Validates the authenticated queue magic, data and size against the ring fields and stores the entry; iokit/IOKit/IOCircularDataQueueImplemen"
+    },
+    {
+      "original": "0xfffffe000add8284",
+      "original_size": 84,
+      "original_sha256": "4d248ea4870df46c7c3e3ccba4ad940f8bb370bc40b0c038c9f0c83ea5d49ea6",
+      "native_symbol": "_cpu_to_processor",
+      "evidence": "Migrated from 24A446 0xfffffe000aebde90 (exact-shape+strings): Loads CpuDataEntries[cpu].cpu_data_vaddr and applies PERCPU_GET_RELATIVE(processor, cpu_data, cpu_data); osfmk/arm/cpu_common.c cpu_to_proce"
+    },
+    {
+      "original": "0xfffffe000ae231d8",
+      "original_size": 100,
+      "original_sha256": "eae23cfa8d529697d68067a7d5433ddf40900e905e94339a25435f067d35ecd4",
+      "native_symbol": "_cluster_max_io_size",
+      "evidence": "Migrated from 24A446 0xfffffe000af0a218 (exact-shape+strings): Switches on CL_READ/CL_WRITE, reads mnt_seg/read/write counts, clamps to the UPL size and returns the byte maximum; bsd/vfs/vfs_cluster.c cl"
+    },
+    {
+      "original": "0xfffffe000ae731ec",
+      "original_size": 104,
+      "original_sha256": "ed8f189ff2f9e30bbb50119c9aafa86972cf6705a64cc9971e13996b7639bcc2",
+      "native_symbol": "_VNOP_FSYNC",
+      "evidence": "Migrated from 24A446 0xfffffe000af5a318 (exact-shape+strings): Builds vnop_fsync_args with vnop_fsync_desc and calls the vnode operation; bsd/vfs/kpi_vfs.c VNOP_FSYNC. Ported from 0xfffffe000a9ec078: ide"
+    },
+    {
+      "original": "0xfffffe000b21a250",
+      "original_size": 300,
+      "original_sha256": "ded8c6149b69322de8ecedb2039cc5c35397b565e5b698a4995922c7604aed9e",
+      "native_symbol": "_sock_getsockname",
+      "evidence": "Migrated from 24A446 0xfffffe000b3006b8 (exact-shape+strings): Locks the socket, calls pru_sockaddr through pr_usrreqs, copies out the address; bsd/kern/kpi_socket.c sock_getsockname. Ported from 0xfffff"
+    },
+    {
+      "original": "0xfffffe000ad9c638",
+      "original_size": 68,
+      "original_sha256": "55ff5982985ddfd08c87d0f101d7fd538237222aeeeae262193ab042c6332195",
+      "native_symbol": "___memcpy_chk",
+      "evidence": "Migrated from 24A446 0xfffffe000ae82cd4 (exact-shape+strings): Compares the destination size x3 with the length x2, tail-calls memcpy when it fits, else panics \"__memcpy_chk object size check failed: dst"
+    },
+    {
+      "original": "0xfffffe000ad1c46c",
+      "original_size": 680,
+      "original_sha256": "364792524c1bae1d005773c31e89caddb361f33538b2eb847390ec7c5fd75114",
+      "native_symbol": "_vm_map_copy_discard",
+      "evidence": "Migrated from 24A446 0xfffffe000ae043a4 (exact-order-gap(2)): Panics \"Invalid vm_map_copy_t sz:%lld, ofst:%lld\" from vm_map.c on a bad copy object; blacktop symbolicator signatures name the same address"
+    },
+    {
+      "original": "0xfffffe000b17cbd0",
+      "original_size": 368,
+      "original_sha256": "212c0be141d253c2592991439c9860709fa142be9aed62f893a7c976d8f2c3b8",
+      "native_symbol": "_proc_parent",
+      "evidence": "Migrated from 24A446 0xfffffe000b263060 (exact-order-gap(2)): Uses the name \"proc_parent\" in its message and returns the parent proc with a reference; the only unpaired native function with that string."
+    },
+    {
+      "original": "0xfffffe000b4bbaa4",
+      "original_size": 56,
+      "original_sha256": "f4de3582b0c976270ea867286e2a19b414d5ca09bf0c66c08dcf4de13ee90ac8",
+      "native_symbol": "_pmap_claim_reserved_ppl_page",
+      "evidence": "Migrated from 24A446 0xfffffe000b5a1a60 (exact-order-gap(6)): Names itself \"pmap_claim_reserved_ppl_page\" in \"%s: function not supported in this environment\" from pmap.c. The native non-PPL pmap impleme"
+    },
+    {
+      "original": "0xfffffe000b4bbadc",
+      "original_size": 56,
+      "original_sha256": "c7b78db0de6c6190813df7d66bdce13e7b90da2af9da3ca2fdd4ccbc140a3395",
+      "native_symbol": "_pmap_free_reserved_ppl_page",
+      "evidence": "Migrated from 24A446 0xfffffe000b5a1a98 (exact-order-gap(6)): Names itself \"pmap_free_reserved_ppl_page\" in \"%s: function not supported in this environment\" from pmap.c. The native non-PPL pmap implemen"
+    },
+    {
+      "original": "0xfffffe000b1b99cc",
+      "original_size": 240,
+      "original_sha256": "e7695da2b5c47ef3cfcbbf499961019f1c53cfbe53d3e8129fc591f900c32f82",
+      "native_symbol": "_code_signing_configuration",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0178 (exact-order-gap(4)): Computes the monitor type and configuration once behind an acquire-loaded flag and stores them through the two out pointers when non-NULL; k"
+    },
+    {
+      "original": "0xfffffe000b1b8a98",
+      "original_size": 128,
+      "original_sha256": "b8cff8e7ab9b98cdef4fdfcd04c0001ec93046a2e9f6205a9320c6dc44a80df4",
+      "native_symbol": "_check_trust_cache_runtime_for_uuid",
+      "evidence": "Migrated from 24A446 0xfffffe000b29f244 (exact-shape+strings): kern_trustcache.c source order between trust_cache_runtime_init and unload_trust_cache, both paired; called by AMFI. Source: bsd/kern/kern_t"
+    },
+    {
+      "original": "0xfffffe000b1b9de4",
+      "original_size": 8,
+      "original_sha256": "224d4df0836ae187285a713f6eab38d506f106d5205135a58ab1548d5684fce9",
+      "native_symbol": "_garbage_collect_provisioning_profiles",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0590 (shape+order-window): 8-byte function right after complete_security_boot_mode (paired) in kern_codesigning.c source order; blacktop symbolicator signatures name t"
+    },
+    {
+      "original": "0xfffffe000ac656bc",
+      "original_size": 308,
+      "original_sha256": "4820e2d9a25603daf3399c2e14bb97ea821e6ada49c859e3fe4fc1471516b2d0",
+      "native_symbol": "_lck_mtx_gate_try_close",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4ce40 (shape+order-window): Checks the gate magic, claims the holder with CASA of the current thread (TPIDR_EL1) and returns 0 (KERN_SUCCESS) or 5 (KERN_FAILURE); locks"
+    },
+    {
+      "original": "0xfffffe000ac657f0",
+      "original_size": 284,
+      "original_sha256": "ab800e6414c08dfca3ba2ab79884e6f530ab224568f4127da9ccbf4a1f7fcbfc",
+      "native_symbol": "_lck_mtx_gate_close",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4cf74 (shape+order-window): Checks the gate magic, sets the holder to the current thread with CASA, waits with WFE on contention and returns nothing; locks.c source ord"
+    },
+    {
+      "original": "0xfffffe000b346934",
+      "original_size": 68,
+      "original_sha256": "f79a53f37f214484bff77cc9c29454b01f176b54866b1f2b28dcf6e90637ff51",
+      "native_symbol": "_image4_v2_interface_register",
+      "evidence": "Migrated from 24A446 0xfffffe000b42cea0 (exact-order-gap(4)): Panics \"libImage4_V2 interface already set\" (image4_v2.c) when called twice, else stores the interface pointer; same shape as image4_dlxk_li"
+    },
+    {
+      "original": "0xfffffe000ad22f48",
+      "original_size": 36,
+      "original_sha256": "2f6fec562b8d4b942dbabb093a78571b830b4bdf3e9034964852bb7ddac7fbe5",
+      "native_symbol": "_vm_map_page_mask",
+      "evidence": "Migrated from 24A446 0xfffffe000ae0aeb4 (exact-shape+strings): Returns ~(-1 << shift) with shift read from byte 0x2c of the map, or 14 when the map is NULL (the native body uses its own layout and PAGE_S"
+    },
+    {
+      "original": "0xfffffe000ac6a2a4",
+      "original_size": 56,
+      "original_sha256": "fc40ae160d329d2103fe9e9278509ed29d360daa7f457b36a61ddb3db9e4b7d4",
+      "native_symbol": "_printf",
+      "evidence": "Migrated from 24A446 0xfffffe000ad51994 (exact-shape+strings): Variadic: builds a va_list from the stack arguments, passes it with the stripped caller address to the shared console formatter and returns "
+    },
+    {
+      "original": "0xfffffe000ac6a424",
+      "original_size": 36,
+      "original_sha256": "7a7c5dafbe7f84f5eda81981230c2cb2c4a3432432ec2a1be3192f236a9eb51f",
+      "native_symbol": "_vprintf",
+      "evidence": "Migrated from 24A446 0xfffffe000ad51b14 (exact-shape+strings): Takes (fmt, va_list), passes them with the stripped caller address to the same formatter as printf and returns 0; order after printf and bef"
+    },
+    {
+      "original": "0xfffffe000ae74ecc",
+      "original_size": 96,
+      "original_sha256": "474ff44055b8074d8429feee26ef887ce50dbf1e13cf9a0fcd49d70585179b4c",
+      "native_symbol": "_VNOP_STRATEGY",
+      "evidence": "Migrated from 24A446 0xfffffe000af5bff8 (exact-order-gap(5)): Calls the vnop_strategy descriptor (name string at the descriptor) through bp->b_vp->v_op with the 0x307a vnop discriminator; buf_vnode is i"
+    },
+    {
+      "original": "0xfffffe000ac8caf4",
+      "original_size": 80,
+      "original_sha256": "f9ae300451e020ff83cc8d1d6a70cacad61c02affe46747497f6c54561bc108e",
+      "native_symbol": "_smr_leave",
+      "evidence": "Migrated from 24A446 0xfffffe000ad74b24 (exact-shape+strings): Clears the per-CPU SMR slot of smr->smr_pcpu (cpu number inlined from the CPU data) with a release store and re-enables preemption; between "
+    },
+    {
+      "original": "0xfffffe000ae711f8",
+      "original_size": 196,
+      "original_sha256": "0fe3f85d58b536c934a824bd47730f367a6ba94d7d2640efe3d52fe66d5068e7",
+      "native_symbol": "_vnode_setmountedon",
+      "evidence": "Migrated from 24A446 0xfffffe000af58324 (exact-order-gap(3)): Takes the vnode spin lock inline, sets bit 0 of the v_specinfo flags (orr #1) and unlocks; first of the pair between vnode_ismountedon and v"
+    },
+    {
+      "original": "0xfffffe000ae712bc",
+      "original_size": 196,
+      "original_sha256": "69a2de4a9b45e96e1dfe7f62e7229569c668aa6391a1ffd8f91b7eaa6e29f0a4",
+      "native_symbol": "_vnode_clearmountedon",
+      "evidence": "Migrated from 24A446 0xfffffe000af583e8 (exact-order-gap(3)): Same shape as vnode_setmountedon but clears bit 0 (and #~1); second of the pair between vnode_ismountedon and vnode_settag."
+    },
+    {
+      "original": "0xfffffe000ac0be20",
+      "original_size": 12,
+      "original_sha256": "d81a6809f44fa6dc4b5926986d74ff6c7aeec7cd278ab31bae93d2b5b4d2a2da",
+      "native_symbol": "_mach_continuous_time",
+      "evidence": "Migrated from 24A446 0xfffffe000acf4500 (exact-shape+strings): Returns the continuous (sleep-inclusive) counter register directly; follows clock_continuoustime_interval_to_deadline, which reads the same "
+    },
+    {
+      "original": "0xfffffe000ae0d48c",
+      "original_size": 56,
+      "original_sha256": "5e1a2e971506311fcc1d4084fce02525372d9c84e29cffd0dedf8fc1dac10d86",
+      "native_symbol": "_crc32",
+      "evidence": "Migrated from 24A446 0xfffffe000aef43d4 (exact-shape+strings): Byte-wise table CRC-32 with inverted seed and result, identical loop to native crc32."
+    },
+    {
+      "original": "0xfffffe000ae0d4c4",
+      "original_size": 116,
+      "original_sha256": "3f92a3e419b100fb1329b4be6a20841a27deec453828fd98fcb32ac82164c195",
+      "native_symbol": "_random",
+      "evidence": "Migrated from 24A446 0xfffffe000aef440c (exact-order-gap(2)): Reads 4 bytes from the per-CPU entropy provider and masks with 0x7fffffff; native random returns RandomULong() & 0x7fffffff."
+    },
+    {
+      "original": "0xfffffe000ae3df90",
+      "original_size": 12,
+      "original_sha256": "29a3d38acb8a600e9719f081fad28d27a3bb22e4b4d88cbbf6894ca8e48a25eb",
+      "native_symbol": "_vnode_lookup",
+      "evidence": "Migrated from 24A446 0xfffffe000af25178 (shape+order-window): Tail-calls vnode_lookupat with a NULL start directory (x4 = 0), which is the whole body of vnode_lookup."
+    },
+    {
+      "original": "0xfffffe000b17d2d0",
+      "original_size": 24,
+      "original_sha256": "aea2b55f8d66abe630c162c148a2eace9021fda1be01b90575a43db9d1b38486",
+      "native_symbol": "_proc_task",
+      "evidence": "Migrated from 24A446 0xfffffe000b263760 (exact-shape+strings): Returns the task placed after the proc unless the proc flag P_LHASTASK is clear; same test and select as native proc_task."
+    },
+    {
+      "original": "0xfffffe000ae459f0",
+      "original_size": 112,
+      "original_sha256": "9c980449bd2d2b7c49128f7ca7a0ad9abfcf80ed80883d30954985fc63ee028a",
+      "native_symbol": "_vnode_authorize",
+      "evidence": "Migrated from 24A446 0xfffffe000af2cbd8 (exact-shape+strings): Returns 0 for VBAD vnodes, otherwise kauth_authorize_action(vnode_scope, ctx->vc_ucred, action, ctx, vp, dvp, &error) and maps a denial with"
+    },
+    {
+      "original": "0xfffffe000ae7addc",
+      "original_size": 192,
+      "original_sha256": "3a3c96b60a78e9c1be49866651aca8593cf106e6a21a3d47b89002460c925efe",
+      "native_symbol": "_cp_os_version",
+      "evidence": "Migrated from 24A446 0xfffffe000af61f28 (exact-order-gap(3)): Caches and parses the osversion string into major<<24 | build letter<<16 | build number, falling back to 1; same parser as native cp_os_vers"
+    },
+    {
+      "original": "0xfffffe000ac6400c",
+      "original_size": 312,
+      "original_sha256": "42674e973a03d98b4f9d3e6db42ab77b1518a3a655a0a024e3e5a25cd7979f98",
+      "native_symbol": "_lck_rw_gate_destroy",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4b790 (shape+order-window): Takes (lock, gate), verifies the gate tag, panics for an allocated gate, then destroys it inline (gate_destroy_internal); followed by lck_rw"
+    },
+    {
+      "original": "0xfffffe000b17cd40",
+      "original_size": 124,
+      "original_sha256": "940a6db03c029a8c10f3c0cb08b07655133edf83d991d2249688d3088805e837",
+      "native_symbol": "_proc_name",
+      "evidence": "Migrated from 24A446 0xfffffe000b2631d0 (exact-shape+strings): Zeroes the buffer, proc_find(pid), copies at most 17 bytes of p_comm and proc_rele; between proc_parent and proc_best_name."
+    },
+    {
+      "original": "0xfffffe000ae4d5a4",
+      "original_size": 16,
+      "original_sha256": "280c5f2b99aa5f74e694b4c5f97dfb142bca00b1c244b56bc9701163d56a2c58",
+      "native_symbol": "_vnode_getfromfd",
+      "evidence": "Migrated from 24A446 0xfffffe000af34790 (shape+order-window): Wrapper of the fd-to-vnode helper with both optional outputs NULL: resolves the context proc, looks up the fd vnode, takes an iocount and dr"
+    },
+    {
+      "original": "0xfffffe000ae6fed0",
+      "original_size": 80,
+      "original_sha256": "3d56d35eb9bf8b593aaca7e0a11dc3530466ca7f5173fd1f8a499cee01494390",
+      "native_symbol": "_vfs_context_ignores_content_protection",
+      "evidence": "Migrated from 24A446 0xfffffe000af57054 (exact-shape+strings): Darwin 26 KPI: resolves the context proc like vfs_context_proc and returns p_vfs_iopolicy bit 0x20 (P_VFS_IOPOLICY_IGNORE_CONTENT_PROTECTION"
+    },
+    {
+      "original": "0xfffffe000ae6ff20",
+      "original_size": 80,
+      "original_sha256": "c86baa00862e5f7ce2e59b681d6e0bf7d8556168325d97e84f89a3ea46e9fb3e",
+      "native_symbol": "_vfs_context_iopolicy_unassigned_0x8000",
+      "evidence": "Migrated from 24A446 0xfffffe000af570a4 (exact-shape+strings): Darwin 26 KPI: same shape as the previous function but tests p_vfs_iopolicy bit 0x8000, which this kernel never sets, so the native body ret"
+    },
+    {
+      "original": "0xfffffe000ae2b3f4",
+      "original_size": 372,
+      "original_sha256": "43798d75a5f026af1280bfe7337e5ec4c3925a26cef7f2011a75c37039c6e048",
+      "native_symbol": "_cluster_update_range",
+      "evidence": "Migrated from 24A446 0xfffffe000af1256c (exact-shape+strings): Darwin 26 KPI: validates (vp, offset, length, filesize, callback, arg), calls the callback (type discriminator 0x8b37 = int (*)(vnode_t, off"
+    },
+    {
+      "original": "0xfffffe000ac642a0",
+      "original_size": 308,
+      "original_sha256": "2cd0f037814685639aabfe03232fb7471c0f6e24ab9f03b722b0b5cb47614638",
+      "native_symbol": "_lck_rw_gate_try_close",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4ba24 (shape+order-window): Takes (lock, gate): verifies the gate tag and type bits 0x60000 of gate->gt_flags read through x1, then tries to claim the holder; gate_try_"
+    },
+    {
+      "original": "0xfffffe000ac643d4",
+      "original_size": 284,
+      "original_sha256": "f1f929e0c698dea4ccc0c1d06bd1d90b06e7580a334e9c9fdcd95d104ca16238",
+      "native_symbol": "_lck_rw_gate_close",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4bb58 (shape+order-window): Takes (lock, gate): verifies the gate tag and type bits through x1 and closes it; gate_close is inlined. Reference order wrongly paired it w"
+    },
+    {
+      "original": "0xfffffe000b140900",
+      "original_size": 12,
+      "original_sha256": "63cde01bb8c9e69852cf127f51f7c2829441ae34eb25375701b8b284fbe6999d",
+      "native_symbol": "_csblob_get_teamid",
+      "evidence": "Migrated from 24A446 0xfffffe000b226cbc (exact-shape+strings): Returns cs_blob+0xb8, which in the Darwin 26 cs_blob is csb_teamid (cdhash grew to a 64-byte hash plus length, so every field from csb_hasht"
+    },
+    {
+      "original": "0xfffffe000b140a94",
+      "original_size": 12,
+      "original_sha256": "b1dd9ff5da120675b30fe49ec40f25bc388cdcc25b41e78970f2afa692ec8278",
+      "native_symbol": "_csblob_get_auxiliary_info",
+      "evidence": "Migrated from 24A446 0xfffffe000b226e50 (exact-shape+strings): Returns cs_blob+0xe8, the Darwin 26 csb_auxiliary_info (native 0xb8 + 0x30); follows csblob_set_auxiliary_info, which stores the same field."
+    },
+    {
+      "original": "0xfffffe000b140994",
+      "original_size": 12,
+      "original_sha256": "6093fdd3d959ebd2e704ba0b530470ceee27b3b2f81d673ccc8cdddeed17b8da",
+      "native_symbol": "_csblob_get_signer_type",
+      "evidence": "Migrated from 24A446 0xfffffe000b226d50 (shape+order-window): Returns the 32-bit field at cs_blob+0x24 (csb_signer_type, before the moved fields); identical to native."
+    },
+    {
+      "original": "0xfffffe000b140aa0",
+      "original_size": 44,
+      "original_sha256": "27af5a91eea6ca97fe28e565647e8bdd6554df4be3de7ddd7c9b87b64897b1cc",
+      "native_symbol": "_csblob_get_trust_level",
+      "evidence": "Migrated from 24A446 0xfffffe000b226e5c (exact-shape+strings): Returns the code signing monitor trust level when csb_csm_obj is set, else -1; this kernel has no monitor and native returns -1."
+    },
+    {
+      "original": "0xfffffe000b140acc",
+      "original_size": 12,
+      "original_sha256": "676f37157e620f9a9e90e08b962d2f540ca660baa3134640b3a663f04a8d99cf",
+      "native_symbol": "_csblob_get_code_directory",
+      "evidence": "Migrated from 24A446 0xfffffe000b226e88 (shape+order-window): Returns cs_blob+0xb0, the Darwin 26 csb_cd (native 0x80 + 0x30)."
+    },
+    {
+      "original": "0xfffffe000b140b44",
+      "original_size": 108,
+      "original_sha256": "05ac7b80fe3885232a35b7ca81208b3a2c32902854d78134e208573a97af6090",
+      "native_symbol": "_csblob_os_entitlements_set",
+      "evidence": "Migrated from 24A446 0xfffffe000b226f00 (exact-shape+strings): Retains the OSEntitlements object and stores it signed (discriminator 0xaa50, cs_blob.csb_entitlements) at cs_blob+0xd0 (native 0xa0 + 0x30)"
+    },
+    {
+      "original": "0xfffffe000b140bb0",
+      "original_size": 120,
+      "original_sha256": "6065c9bb1851703369b5919a351e53c39394d2c3e0518baa77eb6c4ef00331d8",
+      "native_symbol": "_csblob_os_entitlements_copy",
+      "evidence": "Migrated from 24A446 0xfffffe000b226f6c (exact-shape+strings): Loads csb_entitlements (0xaa50) at cs_blob+0xd0, retains and returns it."
+    },
+    {
+      "original": "0xfffffe000b140c28",
+      "original_size": 40,
+      "original_sha256": "1ecc214dee130bb7a58957a3be0129b27e0fab4b059ea7e9d6086dce595bb06b",
+      "native_symbol": "_csblob_os_entitlements_get",
+      "evidence": "Migrated from 24A446 0xfffffe000b226fe4 (exact-shape+strings): Returns the authenticated csb_entitlements (0xaa50) at cs_blob+0xd0 without retaining it."
+    },
+    {
+      "original": "0xfffffe000b140858",
+      "original_size": 148,
+      "original_sha256": "ffe587e22cb98f348f55de2f96be4532625816955750cbabf306bd2700a82a0d",
+      "native_symbol": "_csproc_get_blob",
+      "evidence": "Migrated from 24A446 0xfffffe000b226c14 (exact-shape+strings): Takes p_textvp (signed 0x612c), requires CS_SIGNED in the proc csflags and returns ubc_cs_blob_get(textvp, -1, -1, p_textoff)."
+    },
+    {
+      "original": "0xfffffe000b140ecc",
+      "original_size": 164,
+      "original_sha256": "f8c89370ad839ffffbfc744c2e9c0dd97df574893fc8bc83aefab44087506b81",
+      "native_symbol": "_csproc_get_platform_binary",
+      "evidence": "Migrated from 24A446 0xfffffe000b227288 (exact-shape+strings): Resolves the proc blob like csproc_get_blob and returns bit 0 of cs_blob+0xdc (csb_platform_binary, native 0xac + 0x30)."
+    },
+    {
+      "original": "0xfffffe000b141498",
+      "original_size": 272,
+      "original_sha256": "14d8e3e41f631ffeef054a894b87109257f8d9f85bd2cb767c854335a8473722",
+      "native_symbol": "_csfg_get_teamid",
+      "evidence": "Migrated from 24A446 0xfffffe000b2278f8 (exact-order-gap(4)): Checks the fileglob is a vnode, takes the vnode lock, reads the ubc info blob list and returns the first blob's csb_teamid at +0xb8."
+    },
+    {
+      "original": "0xfffffe000b141890",
+      "original_size": 120,
+      "original_sha256": "aadaf467afc1a3d5945fb6ec0b3163ec2031de5c2336f1be4ed0b1c228879f1a",
+      "native_symbol": "_csproc_get_platform_identifier",
+      "evidence": "Migrated from 24A446 0xfffffe000b227cf0 (exact-shape+strings): Resolves the proc blob through p_textvp/p_textoff and ubc_cs_blob_get, then reads its platform identifier; the only native function between "
+    },
+    {
+      "original": "0xfffffe000b141cc0",
+      "original_size": 12,
+      "original_sha256": "461f0cd8c82fda303d244bd2e7d866dfa0a3a0e88e4e29eeaa32547988cb1a92",
+      "native_symbol": "_launch_constraint_data_get_launch_type",
+      "evidence": "Migrated from 24A446 0xfffffe000b2281a4 (shape+order-window): Returns the first byte of the launch constraint data; identical to native."
+    },
+    {
+      "original": "0xfffffe000b17dcf4",
+      "original_size": 288,
+      "original_sha256": "38ff0b0b7279047e8c46fb73140e63d22a6fec9f0ac94c35b0cf4896e368fb56",
+      "native_symbol": "_proc_getexecutablevnode",
+      "evidence": "Migrated from 24A446 0xfffffe000b26415c (exact-order-gap(8)): Under the proc lock takes p_textvp (0x612c) and a hold, then vnode_getwithref; returns the vnode with an iocount or NULL. First of the pair "
+    },
+    {
+      "original": "0xfffffe000b17de14",
+      "original_size": 240,
+      "original_sha256": "cdc71434aeeac98c293142b7c6380784b7f30e1daf8ff09a80e39e095783c446",
+      "native_symbol": "_proc_getexecutablevnode_noblock",
+      "evidence": "Migrated from 24A446 0xfffffe000b26427c (exact-order-gap(8)): Same as proc_getexecutablevnode but skips the lock for the current proc and uses the non-blocking vnode reference; second of the pair."
+    },
+    {
+      "original": "0xfffffe000b1ba598",
+      "original_size": 76,
+      "original_sha256": "7dd7839a24880ee45caf3e53ae3ee80bce90031855cb5423c8f2abb61d826731",
+      "native_symbol": "_set_local_signing_public_key",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0d44 (exact-shape+strings): Sends the key to the code signing monitor (selector 0x1a); native without a monitor stores it in the kernel. Source order after the compilat"
+    },
+    {
+      "original": "0xfffffe000b1ba5e4",
+      "original_size": 84,
+      "original_sha256": "5edc804c650bbfb8af4c580f3ffe9afb983c7c87dd3282718902fe949e687b5e",
+      "native_symbol": "_get_local_signing_public_key",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0d90 (exact-shape+strings): Monitor selector 0x1b returning the key pointer or NULL; native returns the kernel copy."
+    },
+    {
+      "original": "0xfffffe000b1ba720",
+      "original_size": 240,
+      "original_sha256": "e2a9d7860e618ea25c3a91cae7d78b532e653ee8c8224129369e9d279d903c1b",
+      "native_symbol": "_csm_resolve_os_entitlements_from_proc",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0ecc (exact-shape+strings): Returns KERN_NOT_SUPPORTED (0x2e) when the monitor is disabled, else proc_require, proc task, its pmap and the monitor entitlements; native "
+    },
+    {
+      "original": "0xfffffe000b1dc4c4",
+      "original_size": 152,
+      "original_sha256": "1fc5f935fac886cdb5278306d07b972d9d5f21fc26fb0589123cc207892be799",
+      "native_symbol": "_csblob_register_profile",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c28b8 (exact-shape+strings): Registers a provisioning profile with the monitor for the blob (csb_csm_obj, 0xe82b) and returns 0 when unsupported; native without a monito"
+    },
+    {
+      "original": "0xfffffe000ad283e0",
+      "original_size": 20,
+      "original_sha256": "adc5f6f6f0d2c6c32ce51521ca45e1ea67067c8a8f4598e59f7da541fef87a9a",
+      "native_symbol": "_vm_map_copyin",
+      "evidence": "Migrated from 24A446 0xfffffe000ae1024c (exact-shape+strings): Tail-calls vm_map_copyin_internal with flags from src_destroy (Darwin 26 adds flag 0x100 that the internal function owns); same arguments as"
+    },
+    {
+      "original": "0xfffffe000b14097c",
+      "original_size": 24,
+      "original_sha256": "55fc722c4e7aeef40a42998c29c096e4531cf112df3d45b004ff42983b6c817b",
+      "native_symbol": "_csblob_get_cdhash_with_length",
+      "evidence": "Migrated from 24A446 0xfffffe000b226d38 (exact-shape+strings): Darwin 26 KPI: returns cs_blob+0x58 (the cdhash) and stores the cdhash length byte from +0x98; AMFI uses that length (<= 64) to format and c"
+    },
+    {
+      "original": "0xfffffe000b17d628",
+      "original_size": 248,
+      "original_sha256": "0812cb01de11e7e6a9f386ee7cfa20510edf490f75000b42b509c54988335467",
+      "native_symbol": "_proc_getcdhash_with_length",
+      "evidence": "Migrated from 24A446 0xfffffe000b263a90 (exact-shape+strings): Darwin 26 KPI: (proc, buffer, uint8_t *length) returns EINVAL for kernproc, the vn_getcdhash error, ERANGE when *length is too small, else s"
+    },
+    {
+      "original": "0xfffffe000b1b91a4",
+      "original_size": 184,
+      "original_sha256": "4c601128088ab0ce3d7bd2b9ba1843ef344ce70b01e973d72bbeff862347d15a",
+      "native_symbol": "_query_trust_cache_with_length",
+      "evidence": "Migrated from 24A446 0xfffffe000b29f950 (exact-shape+strings): Darwin 26 KPI: query_trust_cache(type, cdhash, length, token); its neighbour with the length fixed at 0x14 is the plain query. Name chosen h"
+    },
+    {
+      "original": "0xfffffe000b1b9318",
+      "original_size": 128,
+      "original_sha256": "4f688414a33754da5e9184f0d921d374241d3dd7f8d6d17490025779ffae138c",
+      "native_symbol": "_query_trust_cache_for_rem_with_length",
+      "evidence": "Migrated from 24A446 0xfffffe000b29fac4 (exact-shape+strings): Darwin 26 KPI: query_trust_cache_for_rem(cdhash, length, rem_perms); its neighbour fixes the length at 0x14. Name chosen here; implemented i"
+    },
+    {
+      "original": "0xfffffe000b1ba50c",
+      "original_size": 12,
+      "original_sha256": "a200afd7dc7bedd1e4e1b16a1755ea0fa72de19c43c7015d99e4b3003cdbebcf",
+      "native_symbol": "_set_compilation_service_cdhash_ext",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0cb8 (exact-order-gap(8)): Darwin 26 KPI: passes a 64-byte cdhash with its length at +0x40 to the compilation service setter that the 20-byte variant also uses. Name c"
+    },
+    {
+      "original": "0xfffffe000b1ba58c",
+      "original_size": 12,
+      "original_sha256": "844932f3bbca321042451da73a2ee7c5826734a61812da23d8da9dd1019fc799",
+      "native_symbol": "_match_compilation_service_cdhash_ext",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0d38 (exact-order-gap(8)): Darwin 26 KPI: the matching variant taking the 64-byte cdhash with its length at +0x40. Name chosen here; implemented in darwin26-kpi.patch."
+    },
+    {
+      "original": "0xfffffe000b1ba638",
+      "original_size": 80,
+      "original_sha256": "092cfe1bc3066d4a919d9eb3f96f09ae6a7e449850f55652d82d40dd5c0a87f6",
+      "native_symbol": "_unrestrict_local_signing_cdhash_ext",
+      "evidence": "Migrated from 24A446 0xfffffe000b2a0de4 (exact-shape+strings): Darwin 26 KPI: monitor selector 0x1c with a 64-byte cdhash and its length at +0x40; the 20-byte variant follows it. Name chosen here; implem"
+    },
+    {
+      "original": "0xfffffe000ae6f1e8",
+      "original_size": 88,
+      "original_sha256": "abaa774d7e82aa1ce1c1334aecf4874df0e1022fc24f93d3393d73f96ee7013b",
+      "native_symbol": "_vfs_vnodecovered_noblock",
+      "evidence": "Migrated from 24A446 0xfffffe000af5635c (exact-order-gap(3)): Between vfs_vnodecovered and vfs_setdevvp as in kpi_vfs.c: loads mnt_vnodecovered at +0x38 (signed with \"mount.mnt_vnodecovered\", 0x7e60, wh"
+    },
+    {
+      "original": "0xfffffe000b183d34",
+      "original_size": 236,
+      "original_sha256": "4b443d51ed83092e1d52f708b5b85a3cf6f9e153f18bd03520fe98668b571cd0",
+      "native_symbol": "_proc_get_syscall_filter_mask",
+      "evidence": "Migrated from 24A446 0xfffffe000b26a158 (exact-shape+strings): Switch on which (0, 1, 2) as in kern_proc.c: 0 returns the proc_ro syscall filter mask after the proc_ro zone and back-pointer checks, 1 and"
+    },
+    {
+      "original": "0xfffffe000ac98704",
+      "original_size": 12,
+      "original_sha256": "3432f29aac3e853b6e0d7137fc4847657d9090733766ec83091d1194104842e8",
+      "native_symbol": "_task_is_privileged",
+      "evidence": "Migrated from 24A446 0xfffffe000ad80834 (exact-shape+strings): Between init_task_ledgers and task_get_mach_trap_filter_mask as in task.c, where native has task_is_privileged; the 27 build returns a cache"
+    },
+    {
+      "original": "0xfffffe000b183780",
+      "original_size": 12,
+      "original_sha256": "6093fdd3d959ebd2e704ba0b530470ceee27b3b2f81d673ccc8cdddeed17b8da",
+      "native_symbol": "_proc_pgrpid",
+      "evidence": "Migrated from 24A446 0xfffffe000b269ba4 (shape+order-window): Between proc_set_pthread_jit_allowlist and proc_sessionid as in kern_proc.c: returns the 32-bit p_pgrpid (+0x24 in the 27 proc). No symbol i"
+    },
+    {
+      "original": "0xfffffe000b2f96b0",
+      "original_size": 212,
+      "original_sha256": "c1bd9b345dd7ec9dcbb569ea808c1f018a7cc550f47fe2dd2a2176114a25f442",
+      "native_symbol": "__ZN12OSDictionary14iterateObjectsEU13block_pointerFbPK8OSSymbolP8OSObjectE",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df984 (exact-shape+strings): After the OSDictionary setObject overloads as in OSDictionary.cpp: walks count (+0x14) key/value pairs calling the block (invoke at +0x10) a"
+    },
+    {
+      "original": "0xfffffe000aca7520",
+      "original_size": 144,
+      "original_sha256": "272760ff3ac088d8752a1e9746e18947b1ac94dd72ca35118809e3f525b19286",
+      "native_symbol": "_task_reference_external",
+      "evidence": "Migrated from 24A446 0xfffffe000ad8f628 (exact-order-gap(8)): Follows task_deallocate_grp as in task_ref.c: NULL check, task_require (the proc that precedes the task must be in zone 0x1a), then an atomi"
+    },
+    {
+      "original": "0xfffffe000acd3be4",
+      "original_size": 16,
+      "original_sha256": "8d9d5229bb16beb4bde6c314115f5f8b3200d9140c9c9eb729fa5f5159dbd1e9",
+      "native_symbol": "_get_task_pidsuspended",
+      "evidence": "Migrated from 24A446 0xfffffe000adbbc24 (exact-shape+strings): Between get_threadtask_early and current_thread_aborted as in bsd_kern.c: returns the bool at task+0x412, the byte task_pidsuspend sets and "
+    },
+    {
+      "original": "0xfffffe000b3d582c",
+      "original_size": 56,
+      "original_sha256": "ed52c944fa268d72d0ca24764d43c447436984e9d70b3cb64fed29569b41e8bd",
+      "native_symbol": "__ZN18IOMemoryDescriptor15getDescriptorIDEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bbc98 (exact-shape+strings): Calls setDescriptorID (getKernelReserved, then the atomic ID assignment) and returns reserved->descriptorID, or 0 (kIODescriptorIDInvalid) w"
+    },
+    {
+      "original": "0xfffffe000b3d5818",
+      "original_size": 20,
+      "original_sha256": "824fb9ddecf320c99a7d19f22e75a6b2c1d5a70513d13c9d36ee9396f880def4",
+      "native_symbol": "__ZN18IOMemoryDescriptor10setContextEP8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bbc84 (exact-shape+strings): Tail-calls setContext(const OSSymbol *, OSObject *) (lazily allocated reserved data, contextObjects dictionary) with the object and a fixed "
+    },
+    {
+      "original": "0xfffffe000ade0944",
+      "original_size": 12,
+      "original_sha256": "aff4a75f0d212d486d017c8d97110d534bb110f461d01315abddea98305ba5e1",
+      "native_symbol": "_OSSynchronizeIO",
+      "evidence": "Migrated from 24A446 0xfffffe000aec68f0 (shape+order-window): bti c; dsb sy; ret, next to ml_get_interrupts_enabled as in machine_routines.c: OSSynchronizeIO is __builtin_arm_dsb(DSB_SY). No symbol in t"
+    },
+    {
+      "original": "0xfffffe000b4120f4",
+      "original_size": 660,
+      "original_sha256": "ba7677b8c75c9ca654884882ddee10570845301f4f787ae24290952a034262c2",
+      "native_symbol": "__ZN10IOReporter16updateAllReportsEP5OSSetP19IOReportChannelListjPvS4_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f8734 (exact-shape+strings): Static: returns kIOReturnBadArgument when the set, channel list, result or destination is null and requires action kIOReportCopyChannelData "
+    },
+    {
+      "original": "0xfffffe000b412388",
+      "original_size": 304,
+      "original_sha256": "8dfb9678b3ad12565c74847edf79b68bd0105ba136f61a0b360160e3a98fefd3",
+      "native_symbol": "__ZN10IOReporter12updateReportEP19IOReportChannelListjPvS2_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f89c8 (exact-shape+strings): Member: takes _reporterLock (+0x80) with interrupts disabled, stores the interrupt state at +0x78, sets _reporterIsLocked (+0x48), calls the"
+    },
+    {
+      "original": "0xfffffe000b3e23d0",
+      "original_size": 20,
+      "original_sha256": "7a18331c6df1adfa59f4cf92bfe5dbb9c1925b63d8d4cf565b6a938697b1cf11",
+      "native_symbol": "__ZN5IOCPU11setPropertyEPK8OSSymbolP8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b4c8914 (shape+order-window): Original and native __ZTV5IOCPU have this method at slot 0xc8 with matching authenticated-pointer key, address diversity and discriminator 1"
+    },
+    {
+      "original": "0xfffffe000b3e23bc",
+      "original_size": 20,
+      "original_sha256": "936afd6d85973a15d72e10a2579bc3a1361f6499fe1dac4d79d97916bf464533",
+      "native_symbol": "__ZNK5IOCPU11getPropertyEPK8OSSymbol",
+      "evidence": "Migrated from 24A446 0xfffffe000b4c8900 (exact-shape+strings): Original and native __ZTV5IOCPU have this method at slot 0x118 with matching authenticated-pointer key, address diversity and discriminator "
+    },
+    {
+      "original": "0xfffffe000b3e2300",
+      "original_size": 188,
+      "original_sha256": "49d1e76b881dd6b4adb868582b7836f8d691c36aff50461032833a3169db2e2c",
+      "native_symbol": "__ZNK5IOCPU19serializePropertiesEP11OSSerialize",
+      "evidence": "Migrated from 24A446 0xfffffe000b4c8844 (exact-shape+strings): Original and native __ZTV5IOCPU have this method at slot 0x168 with matching authenticated-pointer key, address diversity and discriminator "
+    },
+    {
+      "original": "0xfffffe000b3f5184",
+      "original_size": 280,
+      "original_sha256": "ce2a6f0fa03f1d20acc24bc9edba7554b6da7c0bf695f72d8b34dd2a6d5d23ba",
+      "native_symbol": "__ZN21IOInterruptController15enableInterruptEP9IOServicei",
+      "evidence": "Migrated from 24A446 0xfffffe000b4db6e0 (exact-shape+strings): Original and native __ZTV21IOInterruptController have this method at slot 0x568 with matching authenticated-pointer key, address diversity a"
+    },
+    {
+      "original": "0xfffffe000b389da4",
+      "original_size": 196,
+      "original_sha256": "8988bf197c94254e9b1182d35ff2d3b213f4fdbb29dba013971f74d357f7936c",
+      "native_symbol": "__ZN9IOService15publishResourceEPK8OSSymbolP8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b47008c (exact-order-gap(2)): Substitutes kOSBooleanTrue for a null object, calls gIOResources->setProperty using PAC discriminator 17784, and registers resources outside"
+    },
+    {
+      "original": "0xfffffe000ac9a60c",
+      "original_size": 32,
+      "original_sha256": "9a93d02a35e12565a488fa7ef3b04a2dfb1649e744cc6763fdbfc8cd4841b30c",
+      "native_symbol": "_task_set_cs_auxiliary_info",
+      "evidence": "Migrated from 24A446 0xfffffe000ad8273c (exact-shape+strings): Returns KERN_INVALID_ARGUMENT (4) for a null task, otherwise stores x1 into task auxiliary code-signing info at original offset 0x6a0 and re"
+    },
+    {
+      "original": "0xfffffe000b328484",
+      "original_size": 344,
+      "original_sha256": "53bad847193c77c7a5bf94c13f6b68b835d83e1f24ca6ad9d1fee8eef40d6993",
+      "native_symbol": "__ZNK5OSSet9serializeEP11OSSerialize",
+      "evidence": "Migrated from 24A446 0xfffffe000b40e7f4 (exact-shape+strings): Original and native __ZTV5OSSet have this method at slot 0x40 with matching authenticated-pointer key, address diversity and discriminator 3"
+    },
+    {
+      "original": "0xfffffe000b3283cc",
+      "original_size": 168,
+      "original_sha256": "fd40aa224767cc8adfeb7d553e424a4812c4e050aa60fab69c3353b37410f37a",
+      "native_symbol": "__ZNK5OSSet9isEqualToEPK15OSMetaClassBase",
+      "evidence": "Migrated from 24A446 0xfffffe000b40e73c (exact-shape+strings): Original and native __ZTV5OSSet have this method at slot 0x50 with matching authenticated-pointer key, address diversity and discriminator 6"
+    },
+    {
+      "original": "0xfffffe000b3281d0",
+      "original_size": 80,
+      "original_sha256": "46e058878f3f59b02f036e74d42da9c9baae4070a067b347e39b7ef39115ba6a",
+      "native_symbol": "__ZN5OSSet15flushCollectionEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b40e540 (exact-shape+strings): Original and native __ZTV5OSSet have this method at slot 0xc8 with matching authenticated-pointer key, address diversity and discriminator 1"
+    },
+    {
+      "original": "0xfffffe000b2f154c",
+      "original_size": 168,
+      "original_sha256": "d20638db8ebe5923c922a8426fabd07adce8f9b6ae699d5ca22f176df39355b0",
+      "native_symbol": "__ZNK7OSArray9isEqualToEPK15OSMetaClassBase",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d7820 (exact-shape+strings): Original and native __ZTV7OSArray have this method at slot 0x50 with matching authenticated-pointer key, address diversity and discriminator"
+    },
+    {
+      "original": "0xfffffe000b2f04d8",
+      "original_size": 404,
+      "original_sha256": "00c865cdbb4d92c2d784c3e78db8451ebd182c8c22034368ece051c94716e72e",
+      "native_symbol": "__ZN7OSArray12removeObjectEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d679c (exact-shape+strings): Original and native __ZTV7OSArray have this method at slot 0x118 with matching authenticated-pointer key, address diversity and discriminato"
+    },
+    {
+      "original": "0xfffffe000b3b90cc",
+      "original_size": 84,
+      "original_sha256": "478722a855256439c3d61eb1b5784635607021f121b0cba5f4a5ff958e3a25fb",
+      "native_symbol": "__ZN13IOCommandGate4freeEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b49f4a4 (exact-shape+strings): Original and native __ZTV13IOCommandGate have this method at slot 0x80 with matching authenticated-pointer key, address diversity and discri"
+    },
+    {
+      "original": "0xfffffe000b3b8e1c",
+      "original_size": 204,
+      "original_sha256": "d878336857264b23ebaf3df0c03e539a8cf3e960a07994d9e0d2cfebb8d18022",
+      "native_symbol": "__ZN13IOCommandGate6enableEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b49f1f4 (exact-shape+strings): Original and native __ZTV13IOCommandGate have this method at slot 0xc0 with matching authenticated-pointer key, address diversity and discri"
+    },
+    {
+      "original": "0xfffffe000b3be044",
+      "original_size": 88,
+      "original_sha256": "cf4502445c963b91d2ed55403f1fad9594fb67d4bf7c34ed84371970bc38cc52",
+      "native_symbol": "__ZN18IOTimerEventSource12checkForWorkEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a441c (exact-shape+strings): Original and native __ZTV18IOTimerEventSource have this method at slot 0x90 with matching authenticated-pointer key, address diversity and d"
+    },
+    {
+      "original": "0xfffffe000b3bdfa4",
+      "original_size": 160,
+      "original_sha256": "b5bd5cc51dc45c4b6f6df0b6184674a88a225eacfd9e33591b640e9b80b22f3c",
+      "native_symbol": "__ZN18IOTimerEventSource11setWorkLoopEP10IOWorkLoop",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a437c (exact-shape+strings): Original and native __ZTV18IOTimerEventSource have this method at slot 0x98 with matching authenticated-pointer key, address diversity and d"
+    },
+    {
+      "original": "0xfffffe000b3bd57c",
+      "original_size": 116,
+      "original_sha256": "452624f62e4a6de1da4d896d9f06bac69867c00bec9930f94cec16525df33e14",
+      "native_symbol": "__ZN18IOTimerEventSource10setTimeoutEjyy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a3954 (exact-shape+strings): Original and native __ZTV18IOTimerEventSource have this method at slot 0x158 with matching authenticated-pointer key, address diversity and "
+    },
+    {
+      "original": "0xfffffe000b3d95f8",
+      "original_size": 84,
+      "original_sha256": "1992b8e26c08e1dd571b20ae4b9d03a6f3029797ce2900eebf6db02aa51c24f5",
+      "native_symbol": "__ZN21IOSubMemoryDescriptor4freeEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bfb14 (exact-shape+strings): Original and native __ZTV21IOSubMemoryDescriptor have this method at slot 0x80 with matching authenticated-pointer key, address diversity an"
+    },
+    {
+      "original": "0xfffffe000b3d94a8",
+      "original_size": 128,
+      "original_sha256": "5ad7b6ff28c3bd8b77c56b24c6b0f43c5e57e9645264e23a9672850eadee412a",
+      "native_symbol": "__ZN21IOSubMemoryDescriptor16getPreparationIDEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bf9c4 (exact-shape+strings): Original and native __ZTV21IOSubMemoryDescriptor have this method at slot 0xb0 with matching authenticated-pointer key, address diversity an"
+    },
+    {
+      "original": "0xfffffe000b3d93e0",
+      "original_size": 104,
+      "original_sha256": "b476729dfa172950fc0d23ad4fa61cc64919f463faa62693c0221cceef4b1b71",
+      "native_symbol": "__ZN21IOSubMemoryDescriptor8redirectEP4taskb",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bf8fc (exact-shape+strings): Original and native __ZTV21IOSubMemoryDescriptor have this method at slot 0x108 with matching authenticated-pointer key, address diversity a"
+    },
+    {
+      "original": "0xfffffe000b40d2ec",
+      "original_size": 368,
+      "original_sha256": "e286a370e7db2d4583615d94e688400c93902f7af012f02411cb888cbe01dc61",
+      "native_symbol": "__ZN17IOSharedDataQueue16initWithCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f392c (exact-order-gap(2)): Original and native __ZTV17IOSharedDataQueue have this method at slot 0x90 with matching authenticated-pointer key, address diversity and di"
+    },
+    {
+      "original": "0xfffffe000b4741a0",
+      "original_size": 36,
+      "original_sha256": "db1513f6972901248324c38bb51f7eccbf2bdad532b416efdc94c731c47e0901",
+      "native_symbol": "_PE_parse_boot_arg_str",
+      "evidence": "Migrated from 24A446 0xfffffe000b55a1e4 (exact-shape+strings): Reorders (name, buffer, length), loads the boot command line at bootArgs+0x6c and tail-calls PE_parse_boot_argn_internal with allow_prefix=1"
+    },
+    {
+      "original": "0xfffffe000ae86b20",
+      "original_size": 20,
+      "original_sha256": "f51c914b9877dad24e883aac06b81964a045347ba7cd7f0cbf01152bbfb7f6a5",
+      "native_symbol": "_throttle_lowpri_window",
+      "evidence": "Migrated from 24A446 0xfffffe000af6dc88 (exact-order-gap(3)): Reads the current thread through TPIDR_EL1 and returns bit 0 of byte +0x741, the original uu_lowpri_window. Matches bsd/miscfs/specfs/spec_v"
+    },
+    {
+      "original": "0xfffffe000b476358",
+      "original_size": 400,
+      "original_sha256": "4a132419df32f7ad3e5dc9edbededa8992a362af6e0aaf6a42af899c732123d8",
+      "native_symbol": "_kprintf",
+      "evidence": "Migrated from 24A446 0xfffffe000b55c3e8 (exact-order-gap(5)): Corecrypto startup logging import at 0xfffffe00084ac948, reached by BL at 0xfffffe000ac7245c with the corecrypto_kext_start format string. R"
+    },
+    {
+      "original": "0xfffffe000b40e724",
+      "original_size": 68,
+      "original_sha256": "733c3d1deeb6a84f14f002c6bc55029f14eadbd3c09935b3cf0bde76e4a06179",
+      "native_symbol": "_IOCircularDataQueueCopyLatest",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f4d64 (exact-order-gap(8)): Same 68-byte instruction shape as the rebuilt LTO RELEASE symbol: null queue returns kIOReturnBadArgument (0xe00002c2); otherwise takes the "
+    },
+    {
+      "original": "0xfffffe000b13aea4",
+      "original_size": 16,
+      "original_sha256": "4ba0521b9a0d3a784a9172a932a1b03b9a5c8f8a0fea768ee45fa294acc3c078",
+      "native_symbol": "_get_aiotask",
+      "evidence": "Migrated from 24A446 0xfffffe000b221130 (exact-order-gap(5)): BTI; MRS TPIDR_EL1; LDR x0,[x8,#0x708]; RET. The RELEASE reference _get_aiotask has the same thread-relative accessor with its source-layout"
+    },
+    {
+      "original": "0xfffffe000b331158",
+      "original_size": 156,
+      "original_sha256": "38819d1898089e92b3ae789e395b51aeba21832d13430d915e152df84f5f8448",
+      "native_symbol": "__ZN11OSSerialize10setIndexedEb",
+      "evidence": "Migrated from 24A446 0xfffffe000b417540 (exact-shape+strings): The only IOHIDFamily caller at 0xfffffe000a20624c calls OSSerialize::binaryWithCapacity(0x1000, 0, 0), then this with x0 = that serializer a"
+    },
+    {
+      "original": "0xfffffe000b1b45d4",
+      "original_size": 16,
+      "original_sha256": "93e2981462c2821d47fbfaff18e8793719c582e5b2f73601bf22ba9476eddf88",
+      "native_symbol": "_mbuf_data",
+      "evidence": "Migrated from 24A446 0xfffffe000b29ad68 (shape+order-window): The native body returns the m_data field; the original loads the same field at +0x10 and returns it. AppleUSBDeviceMux reads each segment he"
+    },
+    {
+      "original": "0xfffffe000b1b4674",
+      "original_size": 48,
+      "original_sha256": "5487a428059967eb73ab77fef42a7d891f13c33f388e803d39e313fe761c2ecb",
+      "native_symbol": "_mbuf_datastart",
+      "evidence": "Migrated from 24A446 0xfffffe000b29ae08 (exact-shape+strings): Returns the M_EXT buffer start or the inline packet data at +0xe0, as native mbuf_datastart does. AppleUSBDeviceMux pairs it with mbuf_maxle"
+    },
+    {
+      "original": "0xfffffe000b1b46a4",
+      "original_size": 104,
+      "original_sha256": "285c9b9309942b3c4735e49887e8763b8621a032c6359ba78ac586e4dcb03b86",
+      "native_symbol": "_mbuf_setdata",
+      "evidence": "Migrated from 24A446 0xfffffe000b29ae38 (exact-shape+strings): (mbuf, data, len): returns EINVAL when data precedes the buffer start or data + len passes its end, then stores m_data and m_len. AppleUSBDe"
+    },
+    {
+      "original": "0xfffffe000b2ebc1c",
+      "original_size": 164,
+      "original_sha256": "0582ed76dad3532db3dd3ad264bdf8ce372f1ff42f6cb5a132bee6377913b3ec",
+      "native_symbol": "_cdevsw_setkqueueok",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d1ec0 (exact-shape+strings): (maj, csw, flags): returns -1 when maj exceeds 0x3f (nchrdev), or when bcmp of cdevsw[maj] (0x70 bytes each) against csw differs, then store"
+    },
+    {
+      "original": "0xfffffe000b1d4978",
+      "original_size": 120,
+      "original_sha256": "5260b67b37ab94954c69f7672279a03bd590057c419a19619142e0caccd33867",
+      "native_symbol": "_ttsetwater",
+      "evidence": "Migrated from 24A446 0xfffffe000b2bb0b8 (exact-shape+strings): Reads t_ospeed at +0x190, computes cps = speed / 10, stores t_lowat at +0x1d0 clamped to 32..256 with cps / 2 semantics, then t_hiwat clampe"
+    },
+    {
+      "original": "0xfffffe000b1b6030",
+      "original_size": 740,
+      "original_sha256": "dc4a3f5e6564c5dae73f81071e85b1fd62983b6eebc004a693339d4d2acb5282",
+      "native_symbol": "_mbuf_copyback",
+      "evidence": "Migrated from 24A446 0xfffffe000b29c7cc (exact-order-gap(6)): (m, off, len, data, how): returns EINVAL for a null mbuf, length or data, walks m_next at +0 by m_len at +0x18, allocates missing mbufs with"
+    },
+    {
+      "original": "0xfffffe000b46db88",
+      "original_size": 76,
+      "original_sha256": "e89638c739b1f5fde030a5dace1f0d21c8904da04548510aea830b63df5e757f",
+      "native_symbol": "__ZN14IOPMrootDomain9isLPWModeEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b553aec (exact-shape+strings): Directly follows IOPMrootDomain::isAOTMode (0xfffffe000b553ad8), which reads the same byte at +0x35c. The next function, IOPMIsLPWMode, repe"
+    },
+    {
+      "original": "0xfffffe000b4ac3b0",
+      "original_size": 164,
+      "original_sha256": "6b09636131f1c6557a47ea71ba891c74f926ed455f3a3ef3d14e9e756f241e84",
+      "native_symbol": "_panic_with_options",
+      "evidence": "Migrated from 24A446 0xfffffe000b5920cc (exact-shape+strings): (reason, ctx, mask, str, ...): takes the address of the variadic area, strips the return address with xpaci, clears mask bit 9 (DEBUGGER_INT"
+    },
+    {
+      "original": "0xfffffe000ae6f190",
+      "original_size": 88,
+      "original_sha256": "5d112c6e4956b9d29b27627c18e5d65d41a90b0e40f61e076008813ae731791a",
+      "native_symbol": "_vfs_vnodecovered",
+      "evidence": "Migrated from 24A446 0xfffffe000af56304 (exact-order-gap(3)): Loads the mount's covered vnode at +0x38, returns NULL when absent, calls vnode_getwithref and returns the vnode only on success. Directly p"
+    },
+    {
+      "original": "0xfffffe000ac67040",
+      "original_size": 12,
+      "original_sha256": "461f0cd8c82fda303d244bd2e7d866dfa0a3a0e88e4e29eeaa32547988cb1a92",
+      "native_symbol": "_ml_io_read8",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4e7c4 (shape+order-window): Loads and returns one byte at x0. Directly precedes ml_io_read16, ml_io_read32 and ml_io_read64, which have the same shape for their widths."
+    },
+    {
+      "original": "0xfffffe000b3803f4",
+      "original_size": 100,
+      "original_sha256": "ec29487622d2a3bc2a986442cea4b7907fb9644155bebf1dda39d4d09fa36fb3",
+      "native_symbol": "__ZN9IOServiceD0Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4666dc (shape+order-window): Second destructor in the same IOService vtable. The retained I/O classes inherit these slots."
+    },
+    {
+      "original": "0xfffffe000b367898",
+      "original_size": 296,
+      "original_sha256": "555ea8af5939e2a93c356f45a244522091d17f58657f665a6635abf9369f43b0",
+      "native_symbol": "__ZNK15IORegistryEntry12copyPropertyEPKc",
+      "evidence": "Migrated from 24A446 0xfffffe000b44db44 (exact-order-gap(7)): Authenticated method slot 41 of IOService vtable at 0xfffffe0007f06ef0. The metaclass getter identifies IOService; all 168 method pointer si"
+    },
+    {
+      "original": "0xfffffe000b377de8",
+      "original_size": 212,
+      "original_sha256": "d11ab60c564899c7b06fa7e54987b318c471fa34c312cff3a2723762fd199148",
+      "native_symbol": "__ZN9IOService5startEPS_",
+      "evidence": "Migrated from 24A446 0xfffffe000b45e094 (exact-shape+strings): Authenticated method slot 86 of IOService vtable at 0xfffffe0007f06ef0. The metaclass getter identifies IOService; all 168 method pointer si"
+    },
+    {
+      "original": "0xfffffe000b3fe03c",
+      "original_size": 284,
+      "original_sha256": "d8480e71dfd8e61f4dd6cbc5053e6f4444ab120421d889727fe46d8d4ec7f83a",
+      "native_symbol": "__ZN12IOUserClient4initEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e461c (shape+order-window): Authenticated method slot 13 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poin"
+    },
+    {
+      "original": "0xfffffe000b3fde40",
+      "original_size": 280,
+      "original_sha256": "7a6c795cf543e0a759d5bb3bbf17253883aef217de30924f3adeefb051a14cb2",
+      "native_symbol": "__ZN12IOUserClient4initEP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e4420 (exact-shape+strings): Authenticated method slot 21 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poin"
+    },
+    {
+      "original": "0xfffffe000b3fb7a8",
+      "original_size": 1096,
+      "original_sha256": "792e503fdb1b5774e145ef966a1715055299dfade65de34345a21d82492e3073",
+      "native_symbol": "__ZN12IOUserClient14externalMethodEjP25IOExternalMethodArgumentsP24IOExternalMethodDispatchP8OSObjectPv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1d48 (exact-shape+strings): Authenticated method slot 168 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb774",
+      "original_size": 52,
+      "original_sha256": "fd10113c92737a49b5d27ffb47b84720ffea5d6a06582df71e905fc2f35adc61",
+      "native_symbol": "__ZN12IOUserClient24registerNotificationPortEP8ipc_portjy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1d14 (exact-shape+strings): Authenticated method slot 169 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb6f4",
+      "original_size": 128,
+      "original_sha256": "6d30fdaed996d747e8e3b6fbc6a2f6d50c590b5a552d9b7f6d3698ab98adfa7c",
+      "native_symbol": "__ZN12IOUserClient12initWithTaskEP4taskPvjP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1c94 (exact-shape+strings): Authenticated method slot 170 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb5d8",
+      "original_size": 284,
+      "original_sha256": "055c4d9220fffe2185671d369ba7b90df14a4bd14f002c17478b879f3e5d59c4",
+      "native_symbol": "__ZN12IOUserClient12initWithTaskEP4taskPvj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1b78 (shape+order-window): Authenticated method slot 171 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb570",
+      "original_size": 88,
+      "original_sha256": "b1c43321c37da309a7fd95520e0469fc3d1c36166af24189bccbc36ed92616e6",
+      "native_symbol": "__ZN12IOUserClient10clientDiedEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1b10 (exact-shape+strings): Authenticated method slot 173 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb454",
+      "original_size": 84,
+      "original_sha256": "e16932a4832fb0831041cdccb338aae21313fa6da11aa85f0c85bc66c5d4769d",
+      "native_symbol": "__ZN12IOUserClient26getTargetAndMethodForIndexEPP9IOServicej",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e19f4 (shape+order-window): Authenticated method slot 182 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb400",
+      "original_size": 84,
+      "original_sha256": "a60033ab4c55199af20ddeccdb119c9681df46ed2ecf4b70021c5450f7b79432",
+      "native_symbol": "__ZN12IOUserClient31getAsyncTargetAndMethodForIndexEPP9IOServicej",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e19a0 (exact-shape+strings): Authenticated method slot 183 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b3fb3a0",
+      "original_size": 84,
+      "original_sha256": "e7a0ebbc768f5f6683093e8d9df7d31de5337af643ae975cab61d654b353a88b",
+      "native_symbol": "__ZN12IOUserClient24getTargetAndTrapForIndexEPP9IOServicej",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e1940 (exact-shape+strings): Authenticated method slot 185 of IOUserClient vtable at 0xfffffe0007ed8178. The metaclass getter identifies IOUserClient; all 186 method poi"
+    },
+    {
+      "original": "0xfffffe000b2ed598",
+      "original_size": 536,
+      "original_sha256": "71a67417a8ce59bc56a79bad5458bd0bf5baca95c777690a9c8051557415e24d",
+      "native_symbol": "__ZN11OSMetaClassD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d385c (exact-order-gap(2)): Relocation-equivalent body to OSMetaClass D2 at 0xfffffe000b3d2a58. The 134 instructions, 12 branches, and five resolved data operands agree"
+    },
+    {
+      "original": "0xfffffe000b2ecbb8",
+      "original_size": 100,
+      "original_sha256": "4e6d735e5f2c18daff61dfa0264a8f9df1286f675800b9ecb4be9c13b2a2e8f4",
+      "native_symbol": "__ZN15OSMetaClassBase12safeMetaCastEPKS_PK11OSMetaClass",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d2e7c (exact-shape+strings): Same normalized instructions after accounting for BTI and compiler PAC checking. The slot and discriminator for getMetaClass and the supercl"
+    },
+    {
+      "original": "0xfffffe000b2f914c",
+      "original_size": 156,
+      "original_sha256": "321245873ad831ece783b1c04e75f99637dd7d8151ca01aea5dd109fc571f622",
+      "native_symbol": "__ZN12OSDictionary12withCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df420 (exact-shape+strings): Loads OSDictionary::gMetaClass, calls allocator slot 0x68 and initWithCapacity slot 0xd0 with the first argument. The 0x9c02 discriminator a"
+    },
+    {
+      "original": "0xfffffe000b3b9a48",
+      "original_size": 172,
+      "original_sha256": "85fbfd62be0f0598c60508f94ebb2ef994ba78d66b51373ae1156613a5656c66",
+      "native_symbol": "__ZN13IOCommandGate11commandGateEP8OSObjectPFiS1_PvS2_S2_S2_E",
+      "evidence": "Migrated from 24A446 0xfffffe000b49fe20 (exact-shape+strings): Loads IOCommandGate::gMetaClass and initializes the gate with owner and action at slot 0xd8 discriminator 0x3d45. Argument registers and fai"
+    },
+    {
+      "original": "0xfffffe000b38c3cc",
+      "original_size": 12,
+      "original_sha256": "c2674b4094887978fe49f77abdaecc66c8e7255114159af0cccc79ee00151cbe",
+      "native_symbol": "__ZN9IOService22waitForMatchingServiceEP12OSDictionaryy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4726c8 (shape+order-window): BTI plus the x2 = 0 tail-call wrapper to IOService::waitForMatchingServiceWithToken in both images."
+    },
+    {
+      "original": "0xfffffe000b329024",
+      "original_size": 156,
+      "original_sha256": "1acca9d025a3893f849d39ef9b7ec989a4dc10a0d983d028d884ddd5797d36e7",
+      "native_symbol": "__ZN5OSSet12withCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b40f394 (exact-shape+strings): Loads OSSet::gMetaClass and calls its allocator followed by initWithCapacity at slot 0xd0 discriminator 0x1ded with the first argument, with"
+    },
+    {
+      "original": "0xfffffe000ac0be2c",
+      "original_size": 52,
+      "original_sha256": "964bde8ab9402cea559d37b4392e351f2ce9065ecd5d9339d68ed93421373201",
+      "native_symbol": "_clock_get_uptime",
+      "evidence": "Migrated from 24A446 0xfffffe000acf450c (exact-shape+strings): Stores the result of the inlined mach_absolute_time at x0. The native clock_get_uptime uses its own hardware clock for the same interface."
+    },
+    {
+      "original": "0xfffffe000ade9238",
+      "original_size": 64,
+      "original_sha256": "3928bdb3b8747b6b2d3aece4e4c6d9772611ac72ffe54a5fb1ef1259228026cc",
+      "native_symbol": "_absolutetime_to_nanoseconds",
+      "evidence": "Migrated from 24A446 0xfffffe000aecf474 (exact-shape+strings): Matching normalized arithmetic and output stores. Both load the clock frequency divisor at the referenced data operand."
+    },
+    {
+      "original": "0xfffffe000ade9278",
+      "original_size": 92,
+      "original_sha256": "c45582fd45efe24d988137602c7cee3d29be68461f233a82069a1064e90ae408",
+      "native_symbol": "_nanoseconds_to_absolutetime",
+      "evidence": "Migrated from 24A446 0xfffffe000aecf4b4 (exact-shape+strings): Matching normalized arithmetic and output stores. Both load the clock frequency divisor at the referenced data operand."
+    },
+    {
+      "original": "0xfffffe000b3c0624",
+      "original_size": 200,
+      "original_sha256": "b85421272ac53eda57d2a17e6a8b3be4ca9b9d05fe7327d7473b7313bcc379a9",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor11withOptionsEjmm",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a6a20 (exact-shape+strings): Uses IOBufferMemoryDescriptor::gMetaClass and kernel_task, passing the three incoming arguments plus zero mask to the virtual initializer wi"
+    },
+    {
+      "original": "0xfffffe000b3c06ec",
+      "original_size": 212,
+      "original_sha256": "63b47aff0a2714191ad20411c27fa76040c2fd17136cea251c874cb5f2f63e47",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor12withCapacityEmjb",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a6ae8 (exact-shape+strings): Uses the same metaclass and kernel_task as the comparison function. The direction and contiguous flags and its initializer discriminator 0x1"
+    },
+    {
+      "original": "0xfffffe000b38c9dc",
+      "original_size": 260,
+      "original_sha256": "4be7b15a152095f04b422bbbeb46d05060b58ddb6e7b3a2236069caad206d4f7",
+      "native_symbol": "__ZN9IOService12nameMatchingEPKcP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b472cd8 (exact-order-gap(3)): Calls OSSymbol::withCString, uses gIONameMatchKey, allocates a dictionary of capacity two when needed and releases the symbol, matching the "
+    },
+    {
+      "original": "0xfffffe000b3b8598",
+      "original_size": 196,
+      "original_sha256": "d3c96b860b880d8ccb2ba4128ce262ef642b271dd72605b1414db9fad9431250",
+      "native_symbol": "__ZN22IOInterruptEventSource20interruptEventSourceEP8OSObjectPFvS1_PS_iEP9IOServicei",
+      "evidence": "Migrated from 24A446 0xfffffe000b49e970 (exact-shape+strings): Same metaclass and four input arguments. Virtual initializer slot 0xd8 and discriminator 0x8e8e agree."
+    },
+    {
+      "original": "0xfffffe000b41378c",
+      "original_size": 180,
+      "original_sha256": "1fea49874e7f04f8f3dc421d0634b67bde3065a2cdc53fdf95273c7e8a08fc23",
+      "native_symbol": "__ZN16IOSimpleReporter4withEP9IOServicety",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f9dcc (exact-shape+strings): Allocates from IOSimpleReporter::gMetaClass and passes the three arguments to init at slot 0xe8 and discriminator 0x3fb7 with the same failu"
+    },
+    {
+      "original": "0xfffffe000b400184",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN12IOUserClientD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e6764 (shape+order-window): First entry after the two IOUserClient metaclass constructors. Same sentinel store and return as the native branch chain through IOService D"
+    },
+    {
+      "original": "0xfffffe000b2effc8",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN8OSObjectD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d628c (exact-order-gap(5)): Entry between OSObject metaclass constructor and typed deallocation, with sentinel store and return. The named native D2 cannot pass unless "
+    },
+    {
+      "original": "0xfffffe000b401854",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN16IOUserClient2022D2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e7e34 (shape+order-window): Entry following IOUserClient2022 metaclass-based constructor, with sentinel store and return matching the named native D2 via IOService."
+    },
+    {
+      "original": "0xfffffe000ac0be84",
+      "original_size": 20,
+      "original_sha256": "e93d0a83cf54dcc559070a3384dd9d45f7353a4edf0c10229c8654d05e6006a4",
+      "native_symbol": "_absolutetime_to_continuoustime",
+      "evidence": "Migrated from 24A446 0xfffffe000acf4564 (exact-shape+strings): Single add of the sleep offset also used by the adjacent reciprocal conversion. Transfer to the native arithmetic using its own sleep offset"
+    },
+    {
+      "original": "0xfffffe000ac0be6c",
+      "original_size": 24,
+      "original_sha256": "34ce83d23ff581b73eefc204272f8ae9501780d97605bde2d6cee5d7c94589eb",
+      "native_symbol": "_continuoustime_to_absolutetime",
+      "evidence": "Migrated from 24A446 0xfffffe000acf454c (exact-shape+strings): Saturating subtraction of the same sleep offset as the adjacent forward conversion. The native helper implements the same max-and-subtract o"
+    },
+    {
+      "original": "0xfffffe000ac0be60",
+      "original_size": 12,
+      "original_sha256": "9b14c88afc037c04ceef7af8de38865fd0c54262247d11dc54d36e657cdc0a92",
+      "native_symbol": "_mach_continuous_speculative_time",
+      "evidence": "Migrated from 24A446 0xfffffe000acf4540 (exact-shape+strings): Adjacent to mach_continuous_time and reads the speculative hardware counter matching the compile-time HAS_CONTINUOUS_HWCLOCK branch. The nat"
+    },
+    {
+      "original": "0xfffffe000ac818e8",
+      "original_size": 16,
+      "original_sha256": "7928afa1b7e6608d1ed201af3ca38dd91205fc92ea1a3b3d58e778c569685545",
+      "native_symbol": "_thread_block",
+      "evidence": "Migrated from 24A446 0xfffffe000ad69744 (exact-shape+strings): The unique native symbol has the same 3 normalized instructions after accounting for entry BTI and compiler PAC checks. All 1 external branc"
+    },
+    {
+      "original": "0xfffffe000ade0950",
+      "original_size": 24,
+      "original_sha256": "a7543740c94166bc88ccc6b6b61f1227187394dafff33f27760b62b4a173b1f2",
+      "native_symbol": "_ml_get_interrupts_enabled",
+      "evidence": "Migrated from 24A446 0xfffffe000aec68fc (exact-shape+strings): The unique native symbol has the same 5 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000ae6e480",
+      "original_size": 44,
+      "original_sha256": "8c56c960699f69ac7d32cabe49b00d5fd92c16e434e5deaa0fdd7f4facc45a4b",
+      "native_symbol": "_vfs_name",
+      "evidence": "Migrated from 24A446 0xfffffe000af555f4 (exact-shape+strings): The unique native symbol has the same 10 normalized instructions after accounting for entry BTI and compiler PAC checks. All 1 external bran"
+    },
+    {
+      "original": "0xfffffe000ae6e4ac",
+      "original_size": 28,
+      "original_sha256": "b440438a783bd2e600d90ab1bd6e51f77da976616809d14e931d696a6a525a4e",
+      "native_symbol": "_vfs_typenum",
+      "evidence": "Migrated from 24A446 0xfffffe000af55620 (exact-shape+strings): The unique native symbol has the same 6 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000ae70560",
+      "original_size": 56,
+      "original_sha256": "08d6ecd1c9399d88c3af228d4fa884967a62b0248794db9494f92a58ff0c767d",
+      "native_symbol": "_vnode_isonexternalstorage",
+      "evidence": "Migrated from 24A446 0xfffffe000af5768c (exact-shape+strings): The unique native symbol has the same 13 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000ae70664",
+      "original_size": 28,
+      "original_sha256": "f4906fac8dc725ae850f4c4b220cd808c3b444dc52821983f462fc818fed83cf",
+      "native_symbol": "_vnode_specrdev",
+      "evidence": "Migrated from 24A446 0xfffffe000af57790 (exact-shape+strings): The unique native symbol has the same 6 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000ae71398",
+      "original_size": 40,
+      "original_sha256": "fa0b52e253aa732019c017fa070bb94cc1f78651873763bafc3ad8217911f4ac",
+      "native_symbol": "_vnode_parent",
+      "evidence": "Migrated from 24A446 0xfffffe000af584c4 (exact-shape+strings): The unique native symbol has the same 9 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000ae802cc",
+      "original_size": 80,
+      "original_sha256": "1401c7d28bd8f3ed5a3727439f6c0110e044f1b2e8e558892c65ab7e69170991",
+      "native_symbol": "_fifo_pathconf",
+      "evidence": "Migrated from 24A446 0xfffffe000af67440 (exact-shape+strings): The unique native symbol has the same 19 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b1dd044",
+      "original_size": 60,
+      "original_sha256": "e1a17eaa43a48edef55e7b86a3024656f6b5cc86c6f939f7f4161e5e095d3370",
+      "native_symbol": "_ubc_getsize",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c3444 (exact-shape+strings): The unique native symbol has the same 14 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b1de00c",
+      "original_size": 80,
+      "original_sha256": "68ab231e274d31e92cb3baeb35d7903b06e0443dc5a9f34923b8b5ec9418c233",
+      "native_symbol": "_ubc_is_mapped",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c43f8 (exact-shape+strings): The unique native symbol has the same 19 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b1de05c",
+      "original_size": 72,
+      "original_sha256": "45eaffa2ceb54cd7c26badacebf712f92c8464280b2ed319938f3b7ae4ae7085",
+      "native_symbol": "_ubc_is_mapped_writable",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c4448 (exact-shape+strings): The unique native symbol has the same 17 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b1de0a4",
+      "original_size": 72,
+      "original_sha256": "b028b5a35bbf3ba4666f750d890fdc363c0a47132f8a3bc7180ee528dc7b2314",
+      "native_symbol": "_ubc_was_mapped_writable",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c4490 (exact-shape+strings): The unique native symbol has the same 17 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b2f2ff0",
+      "original_size": 36,
+      "original_sha256": "dd5f7600ddf82ea0cdb68653dcc3bf49cac543b953e7d15ef9bf40de44f51236",
+      "native_symbol": "__ZN12OSCollection10setOptionsEjjPv",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d92c4 (exact-shape+strings): The unique native symbol has the same 8 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b32336c",
+      "original_size": 40,
+      "original_sha256": "f72d28a1f5e0dafaab8c9712baf3d4a69864038701d89774d22dce5403c60903",
+      "native_symbol": "__ZNK8OSNumber11doubleValueEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4096dc (exact-shape+strings): The unique native symbol has the same 9 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b3bee1c",
+      "original_size": 84,
+      "original_sha256": "7b340857097a05161947e415e6b166eb757a41c73c947336d334e2d3d13a0010",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor14getBytesNoCopyEmm",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a51f4 (exact-shape+strings): The unique native symbol has the same 20 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b3bee70",
+      "original_size": 56,
+      "original_sha256": "25b53306c2cd45642930aea808a810c8251eb640f849f6d86bf5a2c2b6583a09",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor14getBytesNoCopyEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a5248 (exact-shape+strings): The unique native symbol has the same 13 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b3c0d20",
+      "original_size": 28,
+      "original_sha256": "09c44f8293d081cf1aae7e21e2fb50bf35fc89d73b5453a9d724d5a7319cff6b",
+      "native_symbol": "__ZN12IODMACommand14OutputLittle32EPS_NS_9Segment64EPvj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a711c (exact-shape+strings): The unique native symbol has the same 6 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b3c0e6c",
+      "original_size": 60,
+      "original_sha256": "80616d1e48d3a968de3c02572f153fb02e885f36d9bacf4a55085e68243b1c03",
+      "native_symbol": "__ZN12IODMACommand26getPreparedOffsetAndLengthEPyS0_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a7268 (exact-shape+strings): The unique native symbol has the same 14 normalized instructions after accounting for entry BTI and compiler PAC checks."
+    },
+    {
+      "original": "0xfffffe000b40d0f8",
+      "original_size": 56,
+      "original_sha256": "c9d829ac23fbd5f5c547f353b8502c521cfe6eec0226574079f1031065516bbd",
+      "native_symbol": "__ZN17IOSharedDataQueue19getMemoryDescriptorEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f3738 (exact-shape+strings): The unique native symbol has the same 13 normalized instructions after accounting for entry BTI and compiler PAC checks. All 2 external bran"
+    },
+    {
+      "original": "0xfffffe000ad9bf1c",
+      "original_size": 96,
+      "original_sha256": "f6ccc88eded4f6ed253717fb648f6872e86b9999797cee8916122e595331f726",
+      "native_symbol": "_strncasecmp",
+      "evidence": "Migrated from 24A446 0xfffffe000ae825b8 (exact-shape+strings): The body folds ASCII uppercase and compares at most the third argument bytes, stopping at NUL. The matched is_package_name caller invokes st"
+    },
+    {
+      "original": "0xfffffe000b3d4c08",
+      "original_size": 208,
+      "original_sha256": "a310a5913d1781e27d774359c656dea6655d398c1220baf6109ad5495c752905",
+      "native_symbol": "__ZN18IOMemoryDescriptor16withAddressRangeEyyjP4task",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bb074 (exact-shape+strings): Saves address and length as a single stack IOAddressRange then passes task and direction to IOGeneralMemoryDescriptor's authenticated initia"
+    },
+    {
+      "original": "0xfffffe000b2f9370",
+      "original_size": 172,
+      "original_sha256": "9946a992e58f13f3845a6420aee24a09ba1e8bde99dd3a030f99bc07b93c2d84",
+      "native_symbol": "__ZN12OSDictionary14withDictionaryEPKS_j",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df644 (exact-shape+strings): Allocates from OSDictionary::gMetaClass and passes the two arguments to the initWithDictionary virtual slot with discriminator 0xf45c. The n"
+    },
+    {
+      "original": "0xfffffe000b3bec6c",
+      "original_size": 284,
+      "original_sha256": "f60e550e105d2f4643227ebe16275af69ddecd65f3a893efdffba7cc859ad470",
+      "native_symbol": "__ZN18IOTimerEventSource16timerEventSourceEP8OSObjectPFvS1_PS_E",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a5044 (exact-shape+strings): Allocates IOTimerEventSource, passes owner and action after option value one, matching the two-argument factory's kernel-high priority."
+    },
+    {
+      "original": "0xfffffe000b386f80",
+      "original_size": 60,
+      "original_sha256": "d2926f85cc1c50dfcee64f6835c60e37a868a779bcd4d0d1f533246909159d01",
+      "native_symbol": "__ZNK9IOService10isInactiveEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b46d268 (exact-shape+strings): Authenticated call at IOService vtable offset 0x298 discriminator 0xc90d identifies getState in both builds. The wrapper returns bit zero, k"
+    },
+    {
+      "original": "0xfffffe000ade1e68",
+      "original_size": 16,
+      "original_sha256": "398b1f2b4ad46895552993b470dd50a3d6e8ba24a468d74a2460ea6c39b06ab8",
+      "native_symbol": "_ml_get_cpu_count",
+      "evidence": "Migrated from 24A446 0xfffffe000aec7e34 (exact-order-gap(2)): The 32-bit operand at 0xfffffe0007e8d47c is also the loop bound in the adjacent, identified ml_get_cpu_number and ml_get_cluster_number rout"
+    },
+    {
+      "original": "0xfffffe000ade1e78",
+      "original_size": 20,
+      "original_sha256": "43a3fe7fbc1b23e07725a5cd011198f1c916108e2d8970f1cfe2755cec1f962e",
+      "native_symbol": "_ml_get_boot_cpu_number",
+      "evidence": "Migrated from 24A446 0xfffffe000aec7e44 (exact-shape+strings): The adjacent no-argument accessor dereferences the pointer at 0xfffffe0007e8d4a8 then returns the first 32-bit field. The following CPU look"
+    },
+    {
+      "original": "0xfffffe000b2f2114",
+      "original_size": 180,
+      "original_sha256": "dee8e50b29ebe85f6e962f53b18e89ec19a091ca0ddee15fb38f922beb357dc4",
+      "native_symbol": "__ZN7OSArray11withObjectsEPPK8OSObjectjj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d83e8 (exact-shape+strings): The factory loads OSArray::gMetaClass and passes the three original arguments to virtual initWithObjects at offset 0xd8 and PAC discriminato"
+    },
+    {
+      "original": "0xfffffe000ac62dc8",
+      "original_size": 716,
+      "original_sha256": "aa7fa72a905baca60d2a841547f65811b75112a8a04e59509f9d00463f7f855b",
+      "native_symbol": "_lck_mtx_sleep_with_inheritor",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4a54c (exact-shape+strings): Both functions test the unlock, spin and spin-always bits of the second argument and build the corresponding lock/unlock blocks before calli"
+    },
+    {
+      "original": "0xfffffe000ac64ae8",
+      "original_size": 812,
+      "original_sha256": "b7bf34c54766629bf3a610ae422683ab1c2c9bf8249defeb000fd59ad5485884",
+      "native_symbol": "_lck_rw_gate_wait",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4c26c (exact-shape+strings): Both functions honor the second lock-action bitfield in x2, construct the lock-reacquisition and release blocks, call gate_wait and dispose "
+    },
+    {
+      "original": "0xfffffe000ae20550",
+      "original_size": 240,
+      "original_sha256": "85e3e9224b34cec08ec757f079ee7b9e9297e6f0779033f33471d440d64e2441",
+      "native_symbol": "_vnode_getparent",
+      "evidence": "Migrated from 24A446 0xfffffe000af07580 (exact-shape+strings): Compared with the one-argument native entry. Both acquire the shared namecache lock, hold the parent before releasing the lock, get an iocou"
+    },
+    {
+      "original": "0xfffffe000ae3a0e8",
+      "original_size": 88,
+      "original_sha256": "7bf1c2ece51b541c817b49d01b8a32f2ef6372f15930a0068161eba03823e255",
+      "native_symbol": "_vnode_hasdirtyblks",
+      "evidence": "Migrated from 24A446 0xfffffe000af212d0 (exact-shape+strings): Both check v_dirtyblkhd at +0x88 and, for a vnode with UBC, authenticate v_ubcinfo at +0x78 using discriminator 0x22de and inspect the same "
+    },
+    {
+      "original": "0xfffffe000ae3e3f8",
+      "original_size": 12,
+      "original_sha256": "c5d483139ea73376ce4e2ed7d9b63e406d6876c9383ad2ea80d3af2a337bc98e",
+      "native_symbol": "_vnode_rele_ext",
+      "evidence": "Migrated from 24A446 0xfffffe000af255e0 (shape+order-window): The donor and native vnode_rele_ext preserve the incoming vnode, fmode and dont_reenter in x0, w1 and w2. They zero only w3 before tail-call"
+    },
+    {
+      "original": "0xfffffe000ae46964",
+      "original_size": 132,
+      "original_sha256": "8122a1925af9c6e4bb882aba9fdc5c4b9fb5f3bac621f365c9e0aa223b5c126a",
+      "native_symbol": "_vnode_attr_authorize_init",
+      "evidence": "Migrated from 24A446 0xfffffe000af2db4c (exact-shape+strings): Both initialize the same two vnode attribute records, check KAUTH_VNODE_DELETE in bit 4, return EINVAL for a missing required parent record,"
+    },
+    {
+      "original": "0xfffffe000ae6c0b8",
+      "original_size": 68,
+      "original_sha256": "de371781b2bacce03f801c680369e666a1da09bac25b2eca609125e9e9ca095a",
+      "native_symbol": "_vnode_setasnamedstream",
+      "evidence": "Migrated from 24A446 0xfffffe000af53224 (exact-shape+strings): Both check the filesystem's MNTK_NAMED_STREAMS bit after authenticating the vnode mount pointer with 0xd6ef, return EINVAL when unavailable,"
+    },
+    {
+      "original": "0xfffffe000b336d50",
+      "original_size": 12,
+      "original_sha256": "b50fe8a1f6bf8076998832a62b68f8eeaa6a572fb9b0f229eb0e6f7ac7e2ac58",
+      "native_symbol": "_uuid_clear",
+      "evidence": "Migrated from 24A446 0xfffffe000b41d158 (shape+order-window): Exact two-instruction match after the donor BTI c. Stores sixteen zero bytes at the UUID destination and returns. The adjacent uuid_compare "
+    },
+    {
+      "original": "0xfffffe000b327298",
+      "original_size": 156,
+      "original_sha256": "5ac5a0da878e14effaac893b2aabc7d5482cd66dfcc7a58a6d64023f49696a89",
+      "native_symbol": "__ZN11OSSerialize12withCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b40d608 (exact-shape+strings): Allocates the class defined by the adjacent OSSerialize constructors, calls allocator discriminator 0x1601 and the initializer at slot 0xb0 "
+    },
+    {
+      "original": "0xfffffe000b32a688",
+      "original_size": 156,
+      "original_sha256": "d506b8367bf3c249aaa295fcee25d710df4168ab687d182adeeae3e39fab3b7f",
+      "native_symbol": "__ZN8OSString17withCStringNoCopyEPKc",
+      "evidence": "Migrated from 24A446 0xfffffe000b4109f8 (exact-shape+strings): After OSString::withCString, allocates from the same OSString metaclass and calls the initializer at 0x88 with discriminator 0xa6ed and the "
+    },
+    {
+      "original": "0xfffffe000ade8de8",
+      "original_size": 24,
+      "original_sha256": "21e837b1a005bef710266ce5ed3e2c2b61f79d47f01d046450a3fdb248a9bc19",
+      "native_symbol": "_clock_timebase_info",
+      "evidence": "Migrated from 24A446 0xfffffe000aecf034 (exact-shape+strings): The four normalized instructions match, writing one and the clock divisor to adjacent 32-bit output fields. In the donor the divisor is also"
+    },
+    {
+      "original": "0xfffffe000ae81150",
+      "original_size": 20,
+      "original_sha256": "f2c1f774bd5c31b04c60075ddd116687ed815e979a3b7439459b3662c2293d5b",
+      "native_symbol": "_fifo_lookup",
+      "evidence": "Migrated from 24A446 0xfffffe000af682c4 (shape+order-window): The vnop_lookup descriptor points here in the donor FIFO vnode operation table at 0xfffffe0007e902e8. All 36 descriptor names match the nati"
+    },
+    {
+      "original": "0xfffffe000ae8085c",
+      "original_size": 24,
+      "original_sha256": "46cde01ad3be418fc252c48e8c7433a513204c0cfd906c9b990b09bdbd0289cd",
+      "native_symbol": "_fifo_close",
+      "evidence": "Migrated from 24A446 0xfffffe000af679d0 (exact-shape+strings): The vnop_close descriptor in the same verified 36-entry FIFO table selects this entry. Also matches the native close wrapper shape after acc"
+    },
+    {
+      "original": "0xfffffe000ae80874",
+      "original_size": 540,
+      "original_sha256": "9c306f90862ec0c6f37ecdaaa985b9f7d8b1c64997a382eeb6293272598fe4a2",
+      "native_symbol": "_fifo_close_internal",
+      "evidence": "Migrated from 24A446 0xfffffe000af679e8 (exact-order-gap(4)): The identified fifo_close wrapper loads its closing vnode, flags and context then tail-calls this function. In the native build the identica"
+    },
+    {
+      "original": "0xfffffe000ae80730",
+      "original_size": 288,
+      "original_sha256": "2d7952a986d10f0ffc39c4a19c0cc7d118f0a0c52db288cc2fcd610098fb92dd",
+      "native_symbol": "_fifo_read",
+      "evidence": "Migrated from 24A446 0xfffffe000af678a4 (exact-shape+strings): The vnop_read descriptor in the verified FIFO table selects this entry. It locks the socket, calls soreceive and reacquires the vnode as the"
+    },
+    {
+      "original": "0xfffffe000ae804cc",
+      "original_size": 456,
+      "original_sha256": "41073cba6377fc3b06068a99a0072e130ec31c52eb373a511c822eed9619e929",
+      "native_symbol": "_fifo_ioctl",
+      "evidence": "Migrated from 24A446 0xfffffe000af67640 (exact-shape+strings): The vnop_ioctl descriptor selects this entry in the verified FIFO table. Both input and output paths invoke the same socket helper. Native t"
+    },
+    {
+      "original": "0xfffffe000ae80328",
+      "original_size": 420,
+      "original_sha256": "b3373196335a30586322669bde8f7fd8708d019f96bd066d86de6396cfb7c811",
+      "native_symbol": "_fifo_select",
+      "evidence": "Migrated from 24A446 0xfffffe000af6749c (exact-shape+strings): The vnop_select descriptor selects this entry in the verified FIFO table. Both input and output paths share the socket select helper."
+    },
+    {
+      "original": "0xfffffe000b2f21c8",
+      "original_size": 172,
+      "original_sha256": "63d5ce9835e0a93ef12126981f0e0ac3cf76d31310e4638bdd37bb9088482141",
+      "native_symbol": "__ZN7OSArray9withArrayEPKS_j",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d849c (exact-shape+strings): Same OSArray metaclass, allocator, two arguments in order, initializer slot 0xe0 with discriminator 0x8442, and release on failure."
+    },
+    {
+      "original": "0xfffffe000b2f604c",
+      "original_size": 156,
+      "original_sha256": "52aec7653ccdd32b842cf74f61b1cc692bf48c9d52e644777f0cc8b38cf186fa",
+      "native_symbol": "__ZN6OSData12withCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3dc320 (exact-shape+strings): Same OSData metaclass, capacity argument, and initializer slot 0x78 with discriminator 0xd405, followed by release on failure."
+    },
+    {
+      "original": "0xfffffe000b2f6240",
+      "original_size": 156,
+      "original_sha256": "c9074a53194fadd33fe71db317e198cdad4b66f211fa2f3d5497504f97865ce9",
+      "native_symbol": "__ZN6OSData8withDataEPKS_",
+      "evidence": "Migrated from 24A446 0xfffffe000b3dc514 (exact-shape+strings): Same OSData metaclass and one-object argument to initializer slot 0x90 with discriminator 0x0519."
+    },
+    {
+      "original": "0xfffffe000b2f62dc",
+      "original_size": 180,
+      "original_sha256": "ef888b103238b3b699b91de4012d63acd28bb67a34d192741959a7fade85492a",
+      "native_symbol": "__ZN6OSData8withDataEPKS_jj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3dc5b0 (exact-shape+strings): Same OSData metaclass and object, start and length arguments forwarded to initializer slot 0x98 with discriminator 0xdca3."
+    },
+    {
+      "original": "0xfffffe000b2f91e8",
+      "original_size": 196,
+      "original_sha256": "669d52991464a035a6eee7393dfa2a186b2cf90c451ec1669ca85e53648f7a53",
+      "native_symbol": "__ZN12OSDictionary11withObjectsEPPK8OSObjectPPK8OSSymboljj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df4bc (exact-shape+strings): Same OSDictionary metaclass and four constructor arguments, with the OSSymbol-key overload identified by initializer slot 0xd8 and discrimin"
+    },
+    {
+      "original": "0xfffffe000b2f92ac",
+      "original_size": 196,
+      "original_sha256": "a6c3a5d5756d5207a5269e6ed7b2682eb0a3dc3fea24922b9b134ddd8d9e3399",
+      "native_symbol": "__ZN12OSDictionary11withObjectsEPPK8OSObjectPPK8OSStringjj",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df580 (exact-shape+strings): Same OSDictionary metaclass and four constructor arguments, with the OSString-key overload identified by initializer slot 0xe0 and discrimin"
+    },
+    {
+      "original": "0xfffffe000b329174",
+      "original_size": 172,
+      "original_sha256": "1911ee4cba6ed62252db4938283fed2d7337b89fc697803f04929837a3c31ddf",
+      "native_symbol": "__ZN5OSSet9withArrayEPK7OSArrayj",
+      "evidence": "Migrated from 24A446 0xfffffe000b40f4e4 (exact-shape+strings): Same OSSet metaclass, array and capacity arguments, and initializer slot 0xe0 with discriminator 0xb26e."
+    },
+    {
+      "original": "0xfffffe000b329220",
+      "original_size": 172,
+      "original_sha256": "e7863e70e6d9e88e588e3816831e6a4b2f7a73e8584598bf70e6d244d291491d",
+      "native_symbol": "__ZN5OSSet7withSetEPKS_j",
+      "evidence": "Migrated from 24A446 0xfffffe000b40f590 (exact-shape+strings): Same OSSet metaclass, set and capacity arguments, and initializer slot 0xe8 with discriminator 0xb327."
+    },
+    {
+      "original": "0xfffffe000b32a550",
+      "original_size": 156,
+      "original_sha256": "608465eca1d333b06917c3572d0b6d048c94cb5d1a9d1b3068241dfb20a0a950",
+      "native_symbol": "__ZN8OSString10withStringEPKS_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4108c0 (exact-shape+strings): Same OSString metaclass and initializer slot 0x78 with discriminator 0x8a2f, passed the single source string."
+    },
+    {
+      "original": "0xfffffe000b3bb174",
+      "original_size": 156,
+      "original_sha256": "5e42509e6ae8e29c6d90445e6df0310d6c2ac1b14135857354dd5fcc837e421e",
+      "native_symbol": "__ZN13IOCommandPool12withWorkLoopEP10IOWorkLoop",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a154c (exact-shape+strings): Same IOCommandPool metaclass and work-loop argument passed to initializer slot 0x78 with discriminator 0x93e9."
+    },
+    {
+      "original": "0xfffffe000b3c3c28",
+      "original_size": 244,
+      "original_sha256": "30105b4a79ee3e85bb905a045ae7c04687dee703937b14f448a0201a6a8eb3b6",
+      "native_symbol": "__ZN12IODMACommand17withSpecificationEPFbPS_NS_9Segment64EPvjEhyNS_14MappingOptionsEyjP8IOMapperS2_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4aa040 (exact-shape+strings): Same IODMACommand metaclass, initializer slot 0x80 and discriminator 0x1be2. The prologue saves the same eight incoming ABI registers and th"
+    },
+    {
+      "original": "0xfffffe000b3d794c",
+      "original_size": 308,
+      "original_sha256": "58f1b967f75b4f9b1bd8a87bed5037069bb090584ad46d0df0408b67b314e941",
+      "native_symbol": "__ZN23IOMultiMemoryDescriptor15withDescriptorsEPP18IOMemoryDescriptorjjb",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bddb8 (exact-shape+strings): The same IOMultiMemoryDescriptor class is constructed before calling initializer discriminator 0x1415 with the descriptor array, direction, "
+    },
+    {
+      "original": "0xfffffe000b40dd10",
+      "original_size": 156,
+      "original_sha256": "90f0f66db448a1b872ada77db6f6b7e821d541195f335802d739b65c3bfb5358",
+      "native_symbol": "__ZN17IOSharedDataQueue12withCapacityEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f4350 (shape+order-window): Same IOSharedDataQueue metaclass, capacity argument and initializer slot 0x80 with discriminator 0xa44d."
+    },
+    {
+      "original": "0xfffffe000b40ddac",
+      "original_size": 172,
+      "original_sha256": "2844772afa9eb6f5337a871944696e5c3e29f524a4e903045d92c8912bb2feca",
+      "native_symbol": "__ZN17IOSharedDataQueue11withEntriesEjj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f43ec (shape+order-window): Same IOSharedDataQueue metaclass and count and size arguments passed to initializer slot 0x88 with discriminator 0x9436."
+    },
+    {
+      "original": "0xfffffe000b415348",
+      "original_size": 212,
+      "original_sha256": "d4267efe674a1a540db5ad5df65504876b1a0cea9841ea1f797d6ad786c61148",
+      "native_symbol": "__ZN15IOStateReporter4withEP9IOServicetiy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fb988 (exact-shape+strings): Same IOStateReporter metaclass and four incoming arguments, with initializer slot 0xe8 and discriminator 0x6746."
+    },
+    {
+      "original": "0xfffffe000b330e74",
+      "original_size": 360,
+      "original_sha256": "3e8c88f29ed1b788075f9d36971cbe6947b15e57c75e1c853a8a2095b403760c",
+      "native_symbol": "__ZN11OSSerialize18binaryWithCapacityEjPFPK15OSMetaClassBasePvPS_P12OSCollectionPK8OSSymbolS2_ES3_",
+      "evidence": "Migrated from 24A446 0xfffffe000b41725c (exact-shape+strings): Both reject buffers below four bytes, construct OSSerialize, set binary and endCollection, keep the editor and reference arguments, and retu"
+    },
+    {
+      "original": "0xfffffe000b3611c0",
+      "original_size": 140,
+      "original_sha256": "16549b399028d92d951bc9df72481d652aaaee93b9e8b72c834df91836f4d610",
+      "native_symbol": "__Z20IODTMatchNubWithKeysP15IORegistryEntryPKc",
+      "evidence": "Migrated from 24A446 0xfffffe000b44742c (exact-shape+strings): Both implementations take the registry entry in x0 and serialized keys in x1, call OSUnserialize(keys, nullptr), handle a null result, dispa"
+    },
+    {
+      "original": "0xfffffe000ae3e3e8",
+      "original_size": 16,
+      "original_sha256": "28722c00e4307a8e059d852c60527aa0c47e75dd3ff81eb6d8b17391484879a9",
+      "native_symbol": "_vnode_ref",
+      "evidence": "Migrated from 24A446 0xfffffe000af255d0 (shape+order-window): After BTI c both implementations preserve the vnode in x0, zero x1 and x2, and tail dispatch to the independently matched vnode_ref_ext."
+    },
+    {
+      "original": "0xfffffe000b38ac38",
+      "original_size": 240,
+      "original_sha256": "2e735490202515bc414b46d1578bc58d97ec6bf935b5afdb36ddc6f5c8437e79",
+      "native_symbol": "__ZN9IOService15publishResourceEPKcP8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b470f20 (exact-order-gap(2)): The donor and native const-char overloads both call OSSymbol::withCString with x0, apply the default resource value to a null x1, publish th"
+    },
+    {
+      "original": "0xfffffe000adee02c",
+      "original_size": 16,
+      "original_sha256": "07d1d8a24d116036a25f7184e7d880639d46d9b1a63b683baf0c98c85fadc7c4",
+      "native_symbol": "__get_commpage_priv_address",
+      "evidence": "Migrated from 24A446 0xfffffe000aed453c (shape+order-window): The original getter reads 0xfffffe0007e8d9c0, the output slot for the first address from the commpage creation call in commpage_populate. Th"
+    },
+    {
+      "original": "0xfffffe000ae3e2a0",
+      "original_size": 312,
+      "original_sha256": "4115cf4d83103a753574db53b05a6e99ec54b8274486b2467a813e8b2905a335",
+      "native_symbol": "_vfs_getnewfsid",
+      "evidence": "Migrated from 24A446 0xfffffe000af25488 (exact-order-gap(6)): The original uses a locked 16-bit generation counter that skips zero, packs the filesystem type and generation into the device value, walks "
+    },
+    {
+      "original": "0xfffffe000b3a6d34",
+      "original_size": 184,
+      "original_sha256": "91cd53be7bc25ed2eb60858d0ce6470cad24de536d5126d1dab45ad34ba1883e",
+      "native_symbol": "__ZN9IOService10makeUsableEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b48d0ec (exact-shape+strings): Both source and donor trace event 20 and tail-call requestPowerState with the device client, kIOPMPowerStateMax and tag zero."
+    },
+    {
+      "original": "0xfffffe000b3a6e0c",
+      "original_size": 184,
+      "original_sha256": "4af488b20bcef130311f82080e32b21f9b569f39166341c0edced222657f0bd0",
+      "native_symbol": "__ZN9IOService18changePowerStateToEm",
+      "evidence": "Migrated from 24A446 0xfffffe000b48d1c4 (exact-shape+strings): Both source and donor trace event 21 and pass the incoming ordinal to requestPowerState with the driver client and tag zero."
+    },
+    {
+      "original": "0xfffffe000b3a6ec4",
+      "original_size": 184,
+      "original_sha256": "914f0dd19a8ad2f7729f7240564514bda098eb6624c14453831fddb29ea7eea3",
+      "native_symbol": "__ZN9IOService22changePowerStateToPrivEm",
+      "evidence": "Migrated from 24A446 0xfffffe000b48d27c (exact-shape+strings): Both source and donor trace event 22 and pass the incoming ordinal to requestPowerState with the device client shared with makeUsable and ta"
+    },
+    {
+      "original": "0xfffffe000ae3dd6c",
+      "original_size": 20,
+      "original_sha256": "bf71b3e72527bd633c03d63ac065a092a35007f609fe9767b77b6790898f5a99",
+      "native_symbol": "_vnode_rele",
+      "evidence": "Migrated from 24A446 0xfffffe000af24f54 (exact-shape+strings): The original and native vnode_rele bodies both keep x0, zero w1 through w3, and tail-call vnode_rele_internal. The original 0xfffffe000af255"
+    },
+    {
+      "original": "0xfffffe000b3b70d4",
+      "original_size": 48,
+      "original_sha256": "f5fbbbcb875bdd46fb9bcf6055594f5a78cd110c15926b1e22905a7567aafd96",
+      "native_symbol": "__ZN13IOEventSource19signalWorkAvailableEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b49d4ac (exact-shape+strings): Both bodies load the event source's workLoop at +0x30 and tail-dispatch its signalWorkAvailable selector at +0xd0 with PAC discriminator 0xe"
+    },
+    {
+      "original": "0xfffffe000b3b9af4",
+      "original_size": 80,
+      "original_sha256": "fd81ad565d98e2c45dc33c8c5d9c060758a2ff52c184a3a7999bcdc66a2f6bcd",
+      "native_symbol": "__ZN13IOCommandGate14runActionBlockEU13block_pointerFivE",
+      "evidence": "Migrated from 24A446 0xfffffe000b49fecc (exact-shape+strings): Both keep the gate in x0, pass the block as x2, sign the same typed block adaptor for x1 with 0xbd41, zero x3 through x5 and dispatch runAct"
+    },
+    {
+      "original": "0xfffffe000b3d6380",
+      "original_size": 56,
+      "original_sha256": "23bcb7a402a0bd77385da410e16b0c00f7ce46c32018873d604c481a9efeec24",
+      "native_symbol": "__ZN11IOMemoryMap18getPhysicalAddressEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bc7ec (exact-shape+strings): Both keep the map in x0 and tail-dispatch getPhysicalSegment with offset zero, a null length output, and options zero through selector +0x80"
+    },
+    {
+      "original": "0xfffffe000b3b7194",
+      "original_size": 48,
+      "original_sha256": "63a687427b58980f7eb4d726f7bee81852c72c9d08a06a8dfc72dfec1975ae77",
+      "native_symbol": "__ZN13IOEventSource9sleepGateEPvj",
+      "evidence": "Migrated from 24A446 0xfffffe000b49d56c (exact-shape+strings): The stock short overload and the native statistics-enabled overload load workLoop at +0x30, pass event and type through x1/x2, and dispatch "
+    },
+    {
+      "original": "0xfffffe000b180e08",
+      "original_size": 16,
+      "original_sha256": "0f4c5f30ff56aa1624912fc973f089c5b5ea83e13b4b2c8b668ba92368671512",
+      "native_symbol": "_proc_is_forcing_hfs_case_sensitivity",
+      "evidence": "Migrated from 24A446 0xfffffe000b267280 (exact-shape+strings): Stock tests bit 0 in the 16-bit field at +0x616. Stock proc_skip_mtime_update uses the same field for bit 7, identifying p_vfs_iopolicy. Bit"
+    },
+    {
+      "original": "0xfffffe000b180eb4",
+      "original_size": 16,
+      "original_sha256": "a2b7f414de92f7ba03c49cc6cab085b624e2135bbe123fd2d9a9c03e96293500",
+      "native_symbol": "_proc_allow_low_space_writes",
+      "evidence": "Migrated from 24A446 0xfffffe000b26732c (exact-shape+strings): Stock tests bit 8 in the independently identified 16-bit p_vfs_iopolicy field at +0x616. Native tests the same P_VFS_IOPOLICY_ALLOW_LOW_SPAC"
+    },
+    {
+      "original": "0xfffffe000b466050",
+      "original_size": 24,
+      "original_sha256": "9a373d7c0dd4d00e2f413ca6cddc3e147f31d6754196fc2d0ccf95b9cc38d21c",
+      "native_symbol": "_IOPMRootDomainGetWillShutdown",
+      "evidence": "Migrated from 24A446 0xfffffe000b54c0bc (exact-shape+strings): The getter immediately follows PM root domain constructors and returns whether the 32-bit shutdown state is nonzero. The native body matches"
+    },
+    {
+      "original": "0xfffffe000b3e15bc",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN18IODTPlatformExpertD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4c7b00 (shape+order-window): The stock base destructor immediately follows the typed IODTPlatformExpert constructor and poisons vptr with -1. The native destructor's pur"
+    },
+    {
+      "original": "0xfffffe000b3f7394",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN21IOInterruptControllerD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4dd934 (shape+order-window): The stock base destructor after the paired class constructors sets vptr to -1 and returns. Native's unconditional branch chain through IOSer"
+    },
+    {
+      "original": "0xfffffe000b413930",
+      "original_size": 248,
+      "original_sha256": "fb5803100c2213a83dc36825e9fc30e7f67b5001c8fea534f3c4b5cded27c4cd",
+      "native_symbol": "__ZN16IOSimpleReporter14incrementValueEyx",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f9f70 (exact-shape+strings): The stock function directly between setValue and getValue locks the reporter, resolves channel x1, adds signed x2 to the current value, writ"
+    },
+    {
+      "original": "0xfffffe000b2f9480",
+      "original_size": 56,
+      "original_sha256": "852b4cd7a1780f34944b80ee731a7bfde49c036075f0087303857b9fe98c4677",
+      "native_symbol": "__ZN12OSDictionary9setObjectEPKcRK11OSSharedPtrIK15OSMetaClassBaseE",
+      "evidence": "Migrated from 24A446 0xfffffe000b3df754 (exact-shape+strings): Both load the OSSharedPtr value from x2, preserve the C string key in x1 and dispatch the exact typed slot +0x100 with PAC discriminator 0xc"
+    },
+    {
+      "original": "0xfffffe000b36b9fc",
+      "original_size": 64,
+      "original_sha256": "e3b33761e87effda3b45c4a9c73f5560d898d39954740c8335a0f057fbd16e7b",
+      "native_symbol": "__ZN15IORegistryEntry14propertyExistsEPKc",
+      "evidence": "Migrated from 24A446 0xfffffe000b451ca8 (exact-shape+strings): Both use the C string getProperty slot +0x118 with discriminator 0x37a5 and return whether the result is non-null."
+    },
+    {
+      "original": "0xfffffe000b36bbbc",
+      "original_size": 192,
+      "original_sha256": "120da452f81eb5de6d918c9ab7f4697dd91d2699448e47f97b2a0dd7aba12922",
+      "native_symbol": "__ZN15IORegistryEntry16propertyHasValueEPKcPK8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b451e68 (exact-shape+strings): Both dispatch C string copyProperty at +0x148 with discriminator 0x5a20, handle the null cases identically, compare through isEqualTo at +0x"
+    },
+    {
+      "original": "0xfffffe000b415a08",
+      "original_size": 244,
+      "original_sha256": "2e2cbc3376065b8790c1c4e52fa1bdb46b380aba7f8d21228a756c930957ede6",
+      "native_symbol": "__ZN15IOStateReporter8setStateEy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fc048 (exact-order-gap(3)): Both lock the reporter, require one channel, search its elements for the state ID in x1, dispatch handleSetStateByIndices with channel and t"
+    },
+    {
+      "original": "0xfffffe000b415afc",
+      "original_size": 244,
+      "original_sha256": "db3c8df259f9c876f1d554cb11c3140b060c2410717eceba539b1e7139f4cf2d",
+      "native_symbol": "__ZN15IOStateReporter8setStateEyyy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fc13c (exact-order-gap(3)): The second setState body uses the same channel scan as the first and ignores the two additional timing inputs exactly as the native three-ar"
+    },
+    {
+      "original": "0xfffffe000b13e0c4",
+      "original_size": 64,
+      "original_sha256": "3a9212cb88df17d5de99e9fceaa19a7ac9425ee62c5920d5edb996f48e7cc736",
+      "native_symbol": "_kauth_cred_ismember_gid",
+      "evidence": "Migrated from 24A446 0xfffffe000b224480 (exact-shape+strings): Both read the credential group count and scan its local 32-bit GID list for w1, write the membership result through x2, and return zero. The"
+    },
+    {
+      "original": "0xfffffe000b415c74",
+      "original_size": 132,
+      "original_sha256": "0f457063507cc898b79bac3091d7e79a851de886b957a08687cf84c55f9919e7",
+      "native_symbol": "__ZN15IOStateReporter17setStateByIndicesEii",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fc2b4 (exact-order-gap(4)): Both take channel and state indices in w1 and w2, acquire the reporter lock, and pass zero timing arguments to handleSetStateByIndices at sl"
+    },
+    {
+      "original": "0xfffffe000b415cf8",
+      "original_size": 132,
+      "original_sha256": "6f42d3f851d38347aa2d1eabd40bff9fffe337e48a774d634d2fbb3f3fcaf4dc",
+      "native_symbol": "__ZN15IOStateReporter17setStateByIndicesEiiyy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fc338 (exact-order-gap(4)): The second original overload implements the same locked dispatch and ignores its two extra timing inputs. The native four-argument overload "
+    },
+    {
+      "original": "0xfffffe000b417160",
+      "original_size": 284,
+      "original_sha256": "360814b834052764dd3a46806a55da1db7041c73c6efdceeafe6adff6e75971d",
+      "native_symbol": "__ZN19IOHistogramReporter4withEP9IOServicetyPKcyiP24IOHistogramSegmentConfig",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fd7d0 (exact-shape+strings): Both allocate IOHistogramReporter, intern the optional C string name with OSSymbol::withCString, pass the service, categories, channel id, n"
+    },
+    {
+      "original": "0xfffffe000b417340",
+      "original_size": 344,
+      "original_sha256": "d8dd56272d314967ce445e5cf7af35aaea4cd10644647058d3b2f1b8bcbde34c",
+      "native_symbol": "__ZN19IOHistogramReporter10tallyValueEx",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fd9b0 (exact-shape+strings): Both lock the histogram, select its segment and bucket from the signed sample in x1, update the bucket statistics, unlock and return the buc"
+    },
+    {
+      "original": "0xfffffe000b4182b4",
+      "original_size": 300,
+      "original_sha256": "d8610262b6fa2ae504dabe328aba516643353456a9316e9da5d83c066da12151",
+      "native_symbol": "__ZN14IOReportLegend4withEP7OSArray",
+      "evidence": "Migrated from 24A446 0xfffffe000b4fe964 (exact-shape+strings): Both allocate through the typed IOReportLegend metaclass, copy the optional input with the OSArray array-copy factory, and transfer the obje"
+    },
+    {
+      "original": "0xfffffe000b4184d8",
+      "original_size": 696,
+      "original_sha256": "60b85c2f4587ba2b6546903b649b38b1ac03b2c7aa5118df5c75efd19f451eea",
+      "native_symbol": "__ZN14IOReportLegend17addReporterLegendEP9IOServiceP10IOReporterPKcS5_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4feb88 (exact-shape+strings): Both read the IOReportLegend service property, use OSArray and IOReportLegend metaclasses, call IOReporter::createLegend and addLegendEntry,"
+    },
+    {
+      "original": "0xfffffe000b418a40",
+      "original_size": 140,
+      "original_sha256": "bc071787501ef97b1e6354093209954f96226d6d7c1abfaee5669af87c35ce4e",
+      "native_symbol": "__ZN14IOReportLegend17addReporterLegendEP10IOReporterPKcS3_",
+      "evidence": "Migrated from 24A446 0xfffffe000b4ff0f0 (exact-shape+strings): Both use the IOReporter passed after this to create a legend and forward it along with the two group strings to addLegendEntry, with the sam"
+    },
+    {
+      "original": "0xfffffe000b4660b8",
+      "original_size": 80,
+      "original_sha256": "23a81d9bdd2f037135cfc55b8aa823d094c4a6aca8f7530661bf056e646e6eab",
+      "native_symbol": "_registerPrioritySleepWakeInterest",
+      "evidence": "Migrated from 24A446 0xfffffe000b54c124 (exact-order-gap(3)): Both move the original handler, target and reference into x2 through x4, load the root domain and gIOPriorityPowerStateInterest, and call re"
+    },
+    {
+      "original": "0xfffffe000b44a57c",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN17IONVRAMControllerD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b530650 (shape+order-window): The stock base destructor immediately after the IONVRAMController constructor writes -1 to the vptr and returns. The native class destructor"
+    },
+    {
+      "original": "0xfffffe000accefe0",
+      "original_size": 88,
+      "original_sha256": "1252a8e7e6e448063b476b221aebda325ca4bfac7cc78811ea7ef86268d5c2d3",
+      "native_symbol": "_zfree",
+      "evidence": "Migrated from 24A446 0xfffffe000adb6ff0 (shape+order-window): Both take the ordinary zone or zone view in x0 and the allocation in x1, read its zone and stats, zero exactly one element of the zone's inn"
+    },
+    {
+      "original": "0xfffffe000ac8cd04",
+      "original_size": 464,
+      "original_sha256": "f3dbf634514f9a77b7624db2e5092e2e5b7ec14e6f6ba451a1a8d9adaebcb62c",
+      "native_symbol": "_smr_call",
+      "evidence": "Migrated from 24A446 0xfffffe000ad74d34 (exact-shape+strings): Both take a domain, SMR node, size and callback in x0 through x3, invoke the callback directly before early boot, otherwise sign it into the"
+    },
+    {
+      "original": "0xfffffe000ae700a8",
+      "original_size": 112,
+      "original_sha256": "068b3dfce368444e6bdfd6cdace07839fc41d74426271e1e21a4f7ea9ba2a72f",
+      "native_symbol": "_vfs_context_create",
+      "evidence": "Migrated from 24A446 0xfffffe000af571d4 (exact-shape+strings): Both allocate the context and copy its thread and credential, mask the low ownership bit and retain the thread only when that bit is set, an"
+    },
+    {
+      "original": "0xfffffe000b2234b4",
+      "original_size": 232,
+      "original_sha256": "c5db3bc796b7a60c47dc03527b4240e2a44871323f70527c8a7027e9c9034f95",
+      "native_symbol": "_proc_pidoriginatorpid_uuid",
+      "evidence": "Migrated from 24A446 0xfffffe000b309928 (exact-order-gap(2)): Both query BANK_ORIGINATOR_PID on the current voucher, return the same Mach-to-BSD error mapping, write the origin PID through x2, and copy "
+    },
+    {
+      "original": "0xfffffe000b33b3f8",
+      "original_size": 200,
+      "original_sha256": "49a44924e02fda574c0d80ba822a156b758a3f2094d3b27a3d75e95bdefba91a",
+      "native_symbol": "_os_pcpu_ref_init",
+      "evidence": "Migrated from 24A446 0xfffffe000b42183c (exact-shape+strings): Both allocate per-CPU refcounts, write the base CPU count with the reference flag (5), seed the other CPU slots with 1 and store the allocat"
+    },
+    {
+      "original": "0xfffffe000b4744ec",
+      "original_size": 44,
+      "original_sha256": "5156c0b3d27b5b5254438e186362c19599b15e5e9495643f20ec967b2ab0ee4a",
+      "native_symbol": "_PE_enter_debugger",
+      "evidence": "Migrated from 24A446 0xfffffe000b55a530 (exact-shape+strings): Both test DB_NMI (bit 2) and only then dispatch to the debugger with the caller's reason. The stock build has inlined the Debugger wrapper i"
+    },
+    {
+      "original": "0xfffffe000ac7fd78",
+      "original_size": 236,
+      "original_sha256": "14c17323d592fcb07fd895f3b97bc649c847810842088c683d615dc7dd09e5f4",
+      "native_symbol": "_thread_wakeup_nthreads_prim",
+      "evidence": "Migrated from 24A446 0xfffffe000ad67bd4 (exact-shape+strings): Both implement wakeup by event x0 with a thread limit in w1 and wake result w2, and use the same NO_EVENT panic string and sched_prim.c func"
+    },
+    {
+      "original": "0xfffffe000b2eb378",
+      "original_size": 228,
+      "original_sha256": "0cdebc71fcdca0ddb40218df1cff31eb18f657bdb910e745d73178d13bd57e0a",
+      "native_symbol": "_bdevsw_isfree",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d161c (exact-shape+strings): Both examine the requested block device major or find a free slot for a negative input, using memcmp between bdevsw entries and the nobdev s"
+    },
+    {
+      "original": "0xfffffe000b324a14",
+      "original_size": 180,
+      "original_sha256": "955c5a46424eb98fbebaa4ee98a4c63caf9a91c6339a82bd1ee61c9bd28062b4",
+      "native_symbol": "__ZN12OSOrderedSet12withCapacityEjPFiPK15OSMetaClassBaseS2_PvES3_",
+      "evidence": "Migrated from 24A446 0xfffffe000b40ad84 (exact-shape+strings): Both allocate from the OSOrderedSet metaclass, pass capacity, comparator and comparator context into the matching typed initializer, and rel"
+    },
+    {
+      "original": "0xfffffe000b36b898",
+      "original_size": 12,
+      "original_sha256": "0e5e680cc2fe906f26638d2c620a78df622ac5f02640a2a55a42c167cd880229",
+      "native_symbol": "__ZNK15IORegistryEntry16getPropertyTableEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b451b44 (shape+order-window): Both bodies load the property table pointer at +0x20 and return. The stock accessor is adjacent to the independently named copyPropertyKeys."
+    },
+    {
+      "original": "0xfffffe000b3c02c0",
+      "original_size": 208,
+      "original_sha256": "952f8a5bdc651fdda15d04eada3f224434464ec24420a90a379b1bf2f8a814ae",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmm",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a66bc (exact-shape+strings): Both use the IOBufferMemoryDescriptor metaclass and dispatch the typed task/options/capacity/alignment initializer. The stock shorter overlo"
+    },
+    {
+      "original": "0xfffffe000b3d4cd8",
+      "original_size": 188,
+      "original_sha256": "5ae8bb20a8ab90ff395b88d9cfc43bff193dfb1c1949ef84f77381e1c02f1c8d",
+      "native_symbol": "__ZN18IOMemoryDescriptor19withPhysicalAddressEyyj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bb144 (exact-shape+strings): Both allocate IOGeneralMemoryDescriptor and initialize a single physical range from the address and length, with the caller's direction opti"
+    },
+    {
+      "original": "0xfffffe000b3d4f58",
+      "original_size": 220,
+      "original_sha256": "f62aacef5de536cdc8b32c15283905c654b20222966d9958bf31253a91da21c2",
+      "native_symbol": "__ZN18IOMemoryDescriptor11withOptionsEPvjjP4taskjP8IOMapper",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bb3c4 (exact-shape+strings): Both use IOGeneralMemoryDescriptor's metaclass and forward the range list, count, offset, task, options and optional mapper to the typed ini"
+    },
+    {
+      "original": "0xfffffe000b3d6678",
+      "original_size": 12,
+      "original_sha256": "30a0e2412a771c2aa6b8d5a638bd655640028516d30a4d62e4c49d46ca32f8df",
+      "native_symbol": "__ZN18IOMemoryDescriptor16setMapperOptionsEt",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bcae4 (exact-shape+strings): Stock and native both write the 16-bit mapper options at offset +0x40 on IOMemoryDescriptor. The typed getter reads the same field."
+    },
+    {
+      "original": "0xfffffe000b3d6684",
+      "original_size": 12,
+      "original_sha256": "2e06bda738ff93c0b332bb8e94d761c0de490fb72f0705aaa773b3f1b9653a10",
+      "native_symbol": "__ZN18IOMemoryDescriptor16getMapperOptionsEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bcaf0 (exact-shape+strings): Stock and native both read the 16-bit mapper options at offset +0x40 on IOMemoryDescriptor. The adjacent setter writes the same field."
+    },
+    {
+      "original": "0xfffffe000b3d6690",
+      "original_size": 56,
+      "original_sha256": "bcb800b9ff3b167d75cc60a9b98c1a3bca39595b83ea44dfea8af99374139e7b",
+      "native_symbol": "__ZN18IOMemoryDescriptor18getPhysicalAddressEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bcafc (exact-shape+strings): Both dispatch getPhysicalSegment with zero offset, length output and options through the exact +0x98 slot and discriminator 0x649a."
+    },
+    {
+      "original": "0xfffffe000b43efb8",
+      "original_size": 248,
+      "original_sha256": "ac4f6e0238582b64693b75706ba5e749bb04ac2cbf92b29e56551cf1d240803f",
+      "native_symbol": "__ZN19IOPerfControlClient15copyWorkContextEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b525170 (exact-shape+strings): Both allocate the typed IOPerfControlWorkContext object and install its signed vtable, initialize its base and work context fields, and retu"
+    },
+    {
+      "original": "0xfffffe000b2ec2d4",
+      "original_size": 80,
+      "original_sha256": "f9fb5478e0fb924af342c842c600f42515027c03f0e57dabb30ad2b396bc9cb7",
+      "native_symbol": "_OSTestAndSet",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d2578 (exact-order-gap(3)): Both select the big-endian bit in the byte at bit_index >> 3, atomically OR it into the byte and return the original bit value."
+    },
+    {
+      "original": "0xfffffe000b2ec324",
+      "original_size": 84,
+      "original_sha256": "078fe6f06d4a6c7a8ce1158a5357f0f48e7c7cba5af750555fb91787b84f211f",
+      "native_symbol": "_OSTestAndClear",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d25d8 (exact-order-gap(3)): Both select the same big-endian bit, atomically clear it with the inverted byte mask and return the original bit value."
+    },
+    {
+      "original": "0xfffffe000b473660",
+      "original_size": 60,
+      "original_sha256": "64ecf4a2479704837d24303bd3fd81096c00aea374f9da47d31a699e81075d66",
+      "native_symbol": "_SecureDTInitEntryIterator",
+      "evidence": "Migrated from 24A446 0xfffffe000b5596a4 (exact-shape+strings): Both require the tree to be initialized, store the supplied scope or root into the first two fields of the iterator, zero the remaining iter"
+    },
+    {
+      "original": "0xfffffe000add82d8",
+      "original_size": 16,
+      "original_sha256": "7a19bae6d03d743d2533c0a4a80daae82d83cc1f203fead056edf43aaab50ae4",
+      "native_symbol": "_cpu_number",
+      "evidence": "Migrated from 24A446 0xfffffe000aebdee4 (exact-shape+strings): Both read the current thread and return the low 16-bit CPU index of the per-CPU base encoding. Stock SMR uses the same thread field and mask"
+    },
+    {
+      "original": "0xfffffe000b38ad28",
+      "original_size": 328,
+      "original_sha256": "f1fea1a118e381542f9693524d467eee9175a6259b066a92586212234c3052f8",
+      "native_symbol": "__ZN9IOService16resourceMatchingEPK8OSStringP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b471010 (exact-shape+strings): Both intern the IOResources class name, fill the provider-class property in the supplied or newly allocated dictionary, then set the supplie"
+    },
+    {
+      "original": "0xfffffe000b17d454",
+      "original_size": 56,
+      "original_sha256": "29a58747aa2f6e81faa35de64ac8df4751d8351456197126e892d54a57231929",
+      "native_symbol": "_proc_isinitproc",
+      "evidence": "Migrated from 24A446 0xfffffe000b2638e4 (exact-shape+strings): Both load and authenticate the pointer to initproc, return false if unset and otherwise compare it with the incoming process in x0. This imm"
+    },
+    {
+      "original": "0xfffffe000b386fbc",
+      "original_size": 44,
+      "original_sha256": "fd56a69d214ad50d1891346665cc71986760d184f8426b5acaeefc7356c582db",
+      "native_symbol": "_IOSetCoreAnalyticsSendEventProc",
+      "evidence": "Migrated from 24A446 0xfffffe000b46d2a4 (exact-order-gap(3)): Both return kIOReturnExclusiveAccess when the global event callback is already registered and otherwise store the incoming callback and retu"
+    },
+    {
+      "original": "0xfffffe000ac65934",
+      "original_size": 712,
+      "original_sha256": "470546aec86e5791862c332b4983220954665a7acc6233333c7167dc1fecb3ea",
+      "native_symbol": "_lck_mtx_gate_wait",
+      "evidence": "Migrated from 24A446 0xfffffe000ad4d0b8 (exact-shape+strings): Both dispatch the gate wait with the same gate, wait options, interruptibility and deadline, and synthesize the mutex unlock and re-lock blo"
+    },
+    {
+      "original": "0xfffffe000b38d33c",
+      "original_size": 344,
+      "original_sha256": "819f15e543f4b0ccf35227beccbf7f9755a703b2089589165a6826c28d5e698f",
+      "native_symbol": "__ZN9IOService23registryEntryIDMatchingEyP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b473638 (exact-shape+strings): Both box the registry ID in x0 as a 64-bit OSNumber and fill the registry ID property in the supplied raw dictionary from x1 or a newly allo"
+    },
+    {
+      "original": "0xfffffe000ade0048",
+      "original_size": 72,
+      "original_sha256": "70c01cf568a210d3abd5353036159dfac4da5df7290c552ff007139d1bec104c",
+      "native_symbol": "_ml_stack_remaining",
+      "evidence": "Migrated from 24A446 0xfffffe000aec5fe0 (shape+order-window): Both compare the address of a local to the current CPU interrupt stack bounds, otherwise select the current thread stack, and report the dis"
+    },
+    {
+      "original": "0xfffffe000b3b649c",
+      "original_size": 304,
+      "original_sha256": "35e403a8feef7e39d4aaf64c79ed4946c479a74e5da53bb1a596d6cdbb7f9151",
+      "native_symbol": "__ZN10IOWorkLoop19workLoopWithOptionsEj",
+      "evidence": "Migrated from 24A446 0xfffffe000b49c874 (exact-shape+strings): Both construct a typed IOWorkLoop with an allocated expansion and dispatch the options initializer with the caller's options. It follows the"
+    },
+    {
+      "original": "0xfffffe000acb21c0",
+      "original_size": 12,
+      "original_sha256": "fc6f7c0c2557b2070883206fc4291d2d57d292153d374f211ba35b96c4fa8b16",
+      "native_symbol": "_thread_call_allocate_with_priority",
+      "evidence": "Migrated from 24A446 0xfffffe000ad9a1bc (shape+order-window): The stock wrapper forwards the callback, parameter and priority unchanged and supplies zero flags to thread_call_allocate_with_options. Nati"
+    },
+    {
+      "original": "0xfffffe000ade92d4",
+      "original_size": 100,
+      "original_sha256": "8ba8cf5c66218ee2e51ef0454292b73ed0a2809f039e13c1da0ab8bc722716fd",
+      "native_symbol": "_clock_interval_to_absolutetime_interval",
+      "evidence": "Migrated from 24A446 0xfffffe000aecf510 (exact-shape+strings): Both have identical normalized instruction bodies after entry BTI. They widen and multiply the two u32 inputs, split the interval into secon"
+    },
+    {
+      "original": "0xfffffe000add756c",
+      "original_size": 8,
+      "original_sha256": "224d4df0836ae187285a713f6eab38d506f106d5205135a58ab1548d5684fce9",
+      "native_symbol": "_cpu_broadcast_xcall",
+      "evidence": "Migrated from 24A446 0xfffffe000aebd130 (shape+order-window): The stock entry and native entry both tail branch to cpu_broadcast_xcall_internal with the incoming arguments preserved."
+    },
+    {
+      "original": "0xfffffe000ae0d588",
+      "original_size": 52,
+      "original_sha256": "1a0b32bd11d427b825ff8380c9213530d3d2a686aa0b91e7427f35c986515612",
+      "native_symbol": "_memchr",
+      "evidence": "Migrated from 24A446 0xfffffe000aef44d0 (exact-order-gap(2)): Both scan up to the x2 byte bound, compare a sign-extended byte to the full second argument, and return the corresponding address or null."
+    },
+    {
+      "original": "0xfffffe000accfbc8",
+      "original_size": 20,
+      "original_sha256": "907a8a830216d0a493dab4188f8bf4ba38eda82b2d096299999726ab446a9e21",
+      "native_symbol": "_zalloc_flags",
+      "evidence": "Migrated from 24A446 0xfffffe000adb7bec (exact-shape+strings): Both unpack the same zone and statistics fields from x0 and forward the incoming allocation flags unchanged to zalloc_ext, returning the all"
+    },
+    {
+      "original": "0xfffffe000b3a5eb8",
+      "original_size": 656,
+      "original_sha256": "9d0275ffcafb889b2fff89eb8175ec07741e126c2a1fbfa2d0888acc614113c9",
+      "native_symbol": "__ZN9IOService24registerInterestedDriverEPS_",
+      "evidence": "Migrated from 24A446 0xfffffe000b48c260 (exact-order-gap(8)): Both use the pending insertion and removal OSSet queues under the power management lock, acquire and submit an interest-change request when "
+    },
+    {
+      "original": "0xfffffe000accfba0",
+      "original_size": 20,
+      "original_sha256": "773eb53ce195040ed842244d958c6d855922495dc2efb88d298bdafad266e5fb",
+      "native_symbol": "_zalloc",
+      "evidence": "Migrated from 24A446 0xfffffe000adb7bc4 (exact-shape+strings): Both unpack the zone and statistics from the two pointer fields of the incoming zone or zone view, use the zero Z_WAITOK flags and tail-call"
+    },
+    {
+      "original": "0xfffffe000b388504",
+      "original_size": 16,
+      "original_sha256": "c4f8b661f6bd86f408402c5b6cd24b408815da1acce42fad40f913b50bef6fab",
+      "native_symbol": "__ZN9IOService14getServiceRootEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b46e7ec (exact-order-gap(7)): Both load and return the service root global. The stock slot at 0xfffffe000b9ce840 is the root entry passed to attachToParent from the indep"
+    },
+    {
+      "original": "0xfffffe000add82e8",
+      "original_size": 16,
+      "original_sha256": "022cd31115cb07a817afa4a078bdda3493121cac5191923a121cdcf96e11d571",
+      "native_symbol": "_ml_get_wake_timebase",
+      "evidence": "Migrated from 24A446 0xfffffe000aebdef4 (shape+order-window): Both read and return the saved wake absolute time. The stock getter reads the same slot populated by adding the hardware timebase to the CPU"
+    },
+    {
+      "original": "0xfffffe000b3bd130",
+      "original_size": 212,
+      "original_sha256": "485f7f71677b0f71ef13211610bcd4ad81894a225a082661910c4c7021ee073e",
+      "native_symbol": "__ZN28IOFilterInterruptEventSource26filterInterruptEventSourceEP8OSObjectPFvS1_P22IOInterruptEventSourceiEPFbS1_PS_EP9IOServicei",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a3508 (exact-shape+strings): Both allocate the typed filter interrupt event source, dispatch its function-pointer initializer (PAC discriminator 0xe956) with identical o"
+    },
+    {
+      "original": "0xfffffe000b40032c",
+      "original_size": 68,
+      "original_sha256": "406433c4e7e240a19c77a6f5b3ac6d9ea45a9f2bba00ab66caee6b7781f0e3c4",
+      "native_symbol": "__ZN12IOUserClient19setAsyncReference64EPyP8ipc_portyyP4task",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e690c (exact-shape+strings): Both store the callback, context and wake port while preserving the two low flag bits, then use the fifth argument's task map width to set k"
+    },
+    {
+      "original": "0xfffffe000b3b7104",
+      "original_size": 48,
+      "original_sha256": "b6c15e222ca5e80e69c7d768df2d4d1dbaedce98c0dcd2dc5c07a9f3dfa7ec1d",
+      "native_symbol": "__ZN13IOEventSource8openGateEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b49d4dc (exact-shape+strings): Both load the same work loop and dispatch openGate through +0xd8 with discriminator 0x1ba6. The development implementation additionally reco"
+    },
+    {
+      "original": "0xfffffe000b3b7134",
+      "original_size": 48,
+      "original_sha256": "a7042fe5b7282abf79f42e87c3d3288de9a06d9a40fb9210f46115b2c0a069d3",
+      "native_symbol": "__ZN13IOEventSource9closeGateEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b49d50c (exact-shape+strings): Both load the same work loop and dispatch closeGate through +0xe0 with discriminator 0x3946. The development implementation additionally rec"
+    },
+    {
+      "original": "0xfffffe000b1415a8",
+      "original_size": 84,
+      "original_sha256": "99a933a1963f382d89256a6c31b4d7f21cc070a1fe87856e2ff736f7f8552162",
+      "native_symbol": "_csfg_get_csblob",
+      "evidence": "Migrated from 24A446 0xfffffe000b227a08 (exact-shape+strings): Both require a DTYPE_VNODE fileglob and a non-null vnode, then pass the caller's offset and the same two -1 selectors to ubc_cs_blob_get. Th"
+    },
+    {
+      "original": "0xfffffe000b145044",
+      "original_size": 68,
+      "original_sha256": "a3da2d5d99d9ad804d9107ad5eea2fa5d3afdfd258b0eb48f526e792b9344122",
+      "native_symbol": "_fg_get_vnode",
+      "evidence": "Migrated from 24A446 0xfffffe000b22b53c (exact-shape+strings): Both verify the authenticated fileglob operation type is DTYPE_VNODE and return the authenticated fileglob data pointer, or null."
+    },
+    {
+      "original": "0xfffffe000b1e18a4",
+      "original_size": 24,
+      "original_sha256": "c1ce979604b9884984ae92deffad3f2f4dfe5da84441b86e632edfbe7e167d3e",
+      "native_symbol": "_cs_blob_reset_cache",
+      "evidence": "Migrated from 24A446 0xfffffe000b2c7da4 (exact-shape+strings): Both atomically advance the signing blob cache generation by 2. The native development implementation additionally logs the reset."
+    },
+    {
+      "original": "0xfffffe000b13fe24",
+      "original_size": 132,
+      "original_sha256": "f569e9905937e4eb8fc3de963eaa955be0499c9added13df461f8938fffdf374",
+      "native_symbol": "_kauth_proc_label_update",
+      "evidence": "Migrated from 24A446 0xfffffe000b2261e0 (exact-shape+strings): Both capture the original procedure arguments into the typed kauth_proc_label_update block and submit it to kauth_cred_proc_update, retainin"
+    },
+    {
+      "original": "0xfffffe000b180ed4",
+      "original_size": 16,
+      "original_sha256": "ae4788f73fe2513c097e2f13df8513f4af4d7ae0684f553be5a8917cf8dc7d57",
+      "native_symbol": "_proc_is_rsr",
+      "evidence": "Migrated from 24A446 0xfffffe000b26734c (shape+order-window): Both return bit 2 of the process advisory flags, whose native source calls it P_RSR."
+    },
+    {
+      "original": "0xfffffe000ade00b0",
+      "original_size": 16,
+      "original_sha256": "b66ce9a3bf2a9649edaab64286c35afbdff91fc0ee6480cfba0aa469417237e9",
+      "native_symbol": "_ml_set_reset_time",
+      "evidence": "Migrated from 24A446 0xfffffe000aec6048 (shape+order-window): 24A446 writes its argument into the wake continuous-clock state read by the elapsed-since-reset callback. The xuanyuan overlay stores the sa"
+    },
+    {
+      "original": "0xfffffe000b3c5934",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN8IOMapperD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b4abd5c (shape+order-window): IODARTFamily has one IOMapper base-destructor import. Its complete/base destructors tail-call this import and its deleting destructor calls "
+    },
+    {
+      "original": "0xfffffe000b4bdc78",
+      "original_size": 16,
+      "original_sha256": "270e3f8691f72932d5b54c15ba75782fa0a900b4afe6ad4133552961da730434",
+      "native_symbol": "_kernel_image4_storage_data",
+      "evidence": "Migrated from 24A446 0xfffffe000b5a3ba8 (shape+order-window): The AppleImage4 import passes an output allocation-size pointer and requires an eight-byte-aligned buffer of at least 912 bytes. The stock e"
+    },
+    {
+      "original": "0xfffffe000b2f3530",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN12OSCollectionD2Ev",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d9804 (shape+order-window): The stock OSCollection constructor group places this vptr-poisoning base destructor between the base constructor and the metaclass construct"
+    },
+    {
+      "original": "0xfffffe000b2f37d0",
+      "original_size": 244,
+      "original_sha256": "936f041060ae5ee74631372555553e0e94e197b5030d4cda382e1aec871f0536",
+      "native_symbol": "__ZN12OSCollection14iterateObjectsEU13block_pointerFbP8OSObjectE",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d9aa4 (exact-shape+strings): The caller passes a collection in x0 and a stack block in x1. Both implementations initialize private iterator storage, call getNextObjectFo"
+    },
+    {
+      "original": "0xfffffe000b183fb8",
+      "original_size": 160,
+      "original_sha256": "b4c567baa2172f8de347176c5d165e80ce6f0779877eb3d5edf94bf2ad9fd979",
+      "native_symbol": "_proc_set_syscall_filter_index",
+      "evidence": "Migrated from 24A446 0xfffffe000b26a3dc (exact-shape+strings): The sandbox import registers fixed Mach kobject message IDs and mask indices, using selector 2. The donor inlines ipc_kobject_set_kobjidx an"
+    },
+    {
+      "original": "0xfffffe000b38c3d8",
+      "original_size": 260,
+      "original_sha256": "c1a75a75691d9b0cb08830709bc1ca8ede12d6674db8bdf8c40cfc8f6bbcc9ab",
+      "native_symbol": "__ZN9IOService15serviceMatchingEPK8OSStringP12OSDictionary",
+      "evidence": "Migrated from 24A446 0xfffffe000b4726d4 (exact-order-gap(4)): The IOAVFamily import constructs the class matching dictionary from an OSString and an optional raw dictionary pointer. Both implementations"
+    },
+    {
+      "original": "0xfffffe000b3a6148",
+      "original_size": 768,
+      "original_sha256": "d261fdc31b53058d941bad224e0c876256e5da3124e25b399d9024be5dca0177",
+      "native_symbol": "__ZN9IOService26deRegisterInterestedDriverEPS_",
+      "evidence": "Migrated from 24A446 0xfffffe000b48c4f0 (exact-order-gap(8)): The authenticated IOAVFamily import follows registerInterestedDriver in the GOT. Both implementations remove pending insertion for the drive"
+    },
+    {
+      "original": "0xfffffe000b3bc444",
+      "original_size": 212,
+      "original_sha256": "8f6ecca44e76264e89b1bf1ab149438f9fb36cbdce50d00a54297683ea3f91f9",
+      "native_symbol": "__ZN28IOFilterInterruptEventSource26filterInterruptEventSourceEP8OSObjectPFvS1_P22IOInterruptEventSourceiEPFbS1_PS_EP9IOServicei",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a281c (exact-shape+strings): The IOAVFamily import allocates through the IOFilterInterruptEventSource metaclass and invokes the authenticated initializer with the owner,"
+    },
+    {
+      "original": "0xfffffe000acd3500",
+      "original_size": 40,
+      "original_sha256": "0c5b8f8bc8b5ccf28642b06122839e990757985759e7c489f7137cf2b2d43845",
+      "native_symbol": "_get_task_map",
+      "evidence": "Migrated from 24A446 0xfffffe000adbb540 (exact-shape+strings): All three IOGPUFamily and IOSurface mach_vm_region call paths obtain the map through this import. Both the original and native get_task_map "
+    },
+    {
+      "original": "0xfffffe000ad2cf60",
+      "original_size": 32,
+      "original_sha256": "5fb51dd740f43c93bdf2a80fe754b033423025c869862799b89c4b5b92f72325",
+      "native_symbol": "_vm_map_page_size",
+      "evidence": "Migrated from 24A446 0xfffffe000ae14d08 (exact-shape+strings): The IOGPUFamily import follows vm_kernel_addrhide and returns one shifted by the VM map's page shift. The native implementation reads the na"
+    },
+    {
+      "original": "0xfffffe000ad8c3dc",
+      "original_size": 32,
+      "original_sha256": "0d90c39d922d9f22767eb9ccc2a06a4b262c7cb4dcb7a37a1776c60c710edd24",
+      "native_symbol": "_mach_vm_region",
+      "evidence": "Migrated from 24A446 0xfffffe000ae72a14 (exact-shape+strings): IOGPUFamily and IOSurface pass a native task VM map, an in/out 64-bit address, an out size, VM_REGION_BASIC_INFO_64, a nine-word info buffer"
+    },
+    {
+      "original": "0xfffffe000b2f2274",
+      "original_size": 56,
+      "original_sha256": "4ecc4331bb043940e04edcb1de18d9062c596ed90cee4b1aa609a91a63d06848",
+      "native_symbol": "__ZN7OSArray9setObjectERK11OSSharedPtrIK15OSMetaClassBaseE",
+      "evidence": "Migrated from 24A446 0xfffffe000b3d8548 (exact-shape+strings): Both implementations dereference the shared-pointer reference in x1, load the array count at offset 20 for the insertion index, and dispatch"
+    },
+    {
+      "original": "0xfffffe000b3275a0",
+      "original_size": 176,
+      "original_sha256": "4a5a0e80b02b32ca55af35981a3865db68e6f6aefd82cbc8d919b89585c95fa5",
+      "native_symbol": "__ZN12OSSerializer9forTargetEPvPFbS0_S0_P11OSSerializeES0_",
+      "evidence": "Migrated from 24A446 0xfffffe000b40d910 (exact-shape+strings): The three import arguments identify the legacy serializer callback factory. Both allocate and initialize OSSerializer and store the target, "
+    },
+    {
+      "original": "0xfffffe000b3c0390",
+      "original_size": 224,
+      "original_sha256": "0dec8e5f2cd0c559871783853c873491d047dff57b61851da2da463b5802a0e1",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmmjj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a678c (exact-shape+strings): Both buffer factories consume a task, options, capacity, alignment and two VM tags. Both set the kernel and user tags before initWithPhysica"
+    },
+    {
+      "original": "0xfffffe000b3d4d94",
+      "original_size": 212,
+      "original_sha256": "4ed87671152d258b6ceadc9c29db6350e9853876ad1f10b1d4ffc885daaf2405",
+      "native_symbol": "__ZN18IOMemoryDescriptor17withAddressRangesEP14IOVirtualRangejjP4task",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bb200 (exact-shape+strings): Both implementations use the identical IOAddressRange and IOVirtualRange layout, allocate IOGeneralMemoryDescriptor, select the address-rang"
+    },
+    {
+      "original": "0xfffffe000b3d5864",
+      "original_size": 16,
+      "original_sha256": "e6ac752524b7a3217fe48e21e74def16e41e47a86c00d086ea32a3dc2f2f5be9",
+      "native_symbol": "__ZN18IOMemoryDescriptor9setVMTagsEjj",
+      "evidence": "Migrated from 24A446 0xfffffe000b4bbcd0 (exact-shape+strings): The native setter and original setter write two halfwords from w1 and w2 into the same descriptor fields at offsets 0x30 and 0x32 and return"
+    },
+    {
+      "original": "0xfffffe000b401b2c",
+      "original_size": 96,
+      "original_sha256": "422f9d47708db29e33af4f55ef1904cad6f0d241649aa68bafec763b41a17b1e",
+      "native_symbol": "__ZN12IOUserClient27copyObjectForPortNameInTaskEP4taskjPP8OSObject",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e810c (exact-shape+strings): The original looks up the requested port name in the supplied task's IPC space using IKOT_IOKIT_OBJECT, stores the retained object through O"
+    },
+    {
+      "original": "0xfffffe000b401b8c",
+      "original_size": 136,
+      "original_sha256": "18f99f66d76d97191b23de64b42e87b658f0faf4e50e8b1d61c08a7e5151e663",
+      "native_symbol": "__ZN12IOUserClient27copyObjectForPortNameInTaskEP4taskjR11OSSharedPtrI8OSObjectE",
+      "evidence": "Migrated from 24A446 0xfffffe000b4e816c (exact-shape+strings): The IOSurface import performs the same typed port lookup as the raw-pointer variant but releases the previous shared-pointer value before ad"
+    },
+    {
+      "original": "0xfffffe000b36bcfc",
+      "original_size": 64,
+      "original_sha256": "5df665ea742219757deb052bcb8761f1b418c349d9d1d51c8806c9dfaeb1fbe6",
+      "native_symbol": "__ZNK15IORegistryEntry14propertyExistsEPKcPK15IORegistryPlanej",
+      "evidence": "Migrated from 24A446 0xfffffe000b451fa8 (exact-shape+strings): Both wrappers pass the character-string key, plane and options to the same lookup vtable slot at 0x130, authenticated with 0xa20f, and retur"
+    },
+    {
+      "original": "0xfffffe000b3be9ec",
+      "original_size": 296,
+      "original_sha256": "57b85cefbe97be40ff65c3c85ac13d971df5eecb7fa06c08fbd7a0b1ce43d95f",
+      "native_symbol": "__ZN18IOTimerEventSource16timerEventSourceEjP8OSObjectPFvS1_PS_E",
+      "evidence": "Migrated from 24A446 0xfffffe000b4a4dc4 (exact-shape+strings): Both timer factories take the option word, owner and function-pointer action, allocate IOTimerEventSource, invoke its initializer, and relea"
+    },
+    {
+      "original": "0xfffffe000b40e258",
+      "original_size": 164,
+      "original_sha256": "673525b927ac50b9d1528bd2a2783ca203399f520ff171720357dd6a2e619546",
+      "native_symbol": "_IOCircularDataQueueDestroy",
+      "evidence": "Migrated from 24A446 0xfffffe000b4f4898 (exact-shape+strings): The HID GOT slot follows queue creation and precedes enqueue. Both access the same queue-owned descriptor at offset 0x38 with discriminator "
+    },
+    {
+      "original": "0xfffffe000b3e0890",
+      "original_size": 84,
+      "original_sha256": "17a33b60182d99964f2c478e06f7302fa26c8c68d53a2e017f837e7e26ef55b2",
+      "native_symbol": "_PEGetModelName",
+      "evidence": "Migrated from 24A446 0xfffffe000b4c6dd4 (exact-shape+strings): The graphics driver passes the model-name buffer and capacity. The original and native wrappers read the IOKit platform expert and dispatch "
+    },
+    {
+      "original": "0xfffffe000b33355c",
+      "original_size": 16,
+      "original_sha256": "30f928135f04887a79773b31ab4263d942bdd18ed3221ccd1f3b22fdbef318f6",
+      "native_symbol": "__ZN9os_detail19GetOSValueObjectKTVEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b419944 (exact-order-gap(8)): IOHIDFamily passes the returned OSValueObject<int> typed view to OSObject_typed_operator_new for a 24-byte object and uses the same getter b"
+    },
+    {
+      "original": "0xfffffe000b3d02ec",
+      "original_size": 308,
+      "original_sha256": "14f78f770f5eab60e4473cc6c96c26f4f8fb2bd21f55431695ae37b2221e55ac",
+      "native_symbol": "__ZN18IOMemoryDescriptor26ktraceEmitPhysicalSegmentsEv",
+      "evidence": "Migrated from 24A446 0xfffffe000b4b6724 (exact-shape+strings): IOSurface calls this one-argument trace helper between preparing and completing the descriptor. Native and donor use debug event 0x05410004,"
+    },
+    {
+      "original": "0xfffffe000b34d9ac",
+      "original_size": 480,
+      "original_sha256": "c3f4bb07ed0e02cee070a40c4dd5aff012360dbdf79110399f971dff31cc7efd",
+      "native_symbol": "__ZN9IOService20CallPlatformFunctionEP8OSStringbP12OSDictionaryPS3_PFiP15OSMetaClassBase5IORPCE",
+      "evidence": "Migrated from 24A446 0xfffffe000b433e68 (exact-shape+strings): The stock client sends IORPC method 0xbf66f4287c60ef85 with OSString, bool, OSDictionary input, and OSDictionary output. AppleARMPlatform pa"
+    },
+    {
+      "original": "0xfffffe000add7080",
+      "original_size": 336,
+      "original_sha256": "2fd9b9c2df53e2cc083d5e2a9432dc3032a99eebc78c8b83e6bedef091885d65",
+      "native_symbol": "_ml_arm_sleep",
+      "evidence": "Migrated from 24A446 0xfffffe000aebcc3c (exact-order-gap(5)): AppleARMPlatform tail branches to this no-return function at 0xfffffe00086c2214. The stock function coordinates ARM_CPU_ON_SLEEP_PATH, saves"
+    },
+    {
+      "original": "0xfffffe000ac86354",
+      "original_size": 840,
+      "original_sha256": "f30b4f9b9db619b917c7fbc5a484ac5304148c4cb2b09d61e904ca177c7897b1",
+      "native_symbol": "_sched_disable_acc_rail",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _sched_disable_acc_rail"
+    },
+    {
+      "original": "0xfffffe000aca75b0",
+      "original_size": 68,
+      "original_sha256": "2b9a1135bfd4f687cc7f2c160b3d02b5ec961ed677955b7a75616521e841129f",
+      "native_symbol": "_task_deallocate",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _task_deallocate"
+    },
+    {
+      "original": "0xfffffe000acac0c0",
+      "original_size": 16,
+      "original_sha256": "6834fa7868b293f82ad140801e8b8589d3631ee4b0cb6f6af3df3c3d1650c726",
+      "native_symbol": "_thread_tid",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _thread_tid"
+    },
+    {
+      "original": "0xfffffe000ad19468",
+      "original_size": 144,
+      "original_sha256": "9d0557015026152ac4899369098496565c05f8705755df053be47a56f4672abd",
+      "native_symbol": "_vm_kernel_addrhide",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _vm_kernel_addrhide"
+    },
+    {
+      "original": "0xfffffe000ad194f8",
+      "original_size": 180,
+      "original_sha256": "22d09d1b20eb9ee6f9c10214af8839d8efc53f16774bb1ffb21d7d80b7dc7de6",
+      "native_symbol": "_vm_kernel_addrperm_external",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _vm_kernel_addrperm_external"
+    },
+    {
+      "original": "0xfffffe000ad26978",
+      "original_size": 16,
+      "original_sha256": "df14834589ecd5a68baac6148eb0244c0b5554d29f340302e007fb47eb3fe0dc",
+      "native_symbol": "_vm_map_unwire",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _vm_map_unwire"
+    },
+    {
+      "original": "0xfffffe000ade1e8c",
+      "original_size": 76,
+      "original_sha256": "4c22108a696ba83ba067fdcbcb1a7f5929cbe39ca6c01829beeb5833fee2d7c3",
+      "native_symbol": "_ml_get_cpu_number",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ml_get_cpu_number"
+    },
+    {
+      "original": "0xfffffe000ade1ed8",
+      "original_size": 88,
+      "original_sha256": "3a5be3f84273c3816fecf1f437fcef67b157b071ce38062395c2ef03ac03b5e3",
+      "native_symbol": "_ml_get_cluster_number",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ml_get_cluster_number"
+    },
+    {
+      "original": "0xfffffe000ade1f30",
+      "original_size": 76,
+      "original_sha256": "87adca785fa3e1022f279296eb19f81fc30f2a1b188e4ae7b3bd5d7102bfbbce",
+      "native_symbol": "_ml_get_cpu_number_local",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ml_get_cpu_number_local"
+    },
+    {
+      "original": "0xfffffe000ade1f7c",
+      "original_size": 92,
+      "original_sha256": "4d83d9b4ed32f742cc5bb7f02e816bde001ba0a52feb3f67d4edd2b416f95fc2",
+      "native_symbol": "_ml_get_cluster_number_local",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ml_get_cluster_number_local"
+    },
+    {
+      "original": "0xfffffe000ade1fd8",
+      "original_size": 16,
+      "original_sha256": "75f2fbc49337ea41cfb0a71f0cde47aa2c1042e9fc5a655fff71f9ccbb538ed5",
+      "native_symbol": "_ml_get_max_cpu_number",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ml_get_max_cpu_number"
+    },
+    {
+      "original": "0xfffffe000b130308",
+      "original_size": 420,
+      "original_sha256": "4b989e361b5598ce9780464bdae8d348f608cf104362f8afc34223c6ccdc4420",
+      "native_symbol": "_ktriage_record",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _ktriage_record"
+    },
+    {
+      "original": "0xfffffe000b2f1e48",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN7OSArrayD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN7OSArrayD2Ev"
+    },
+    {
+      "original": "0xfffffe000b322ef0",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN8OSNumberD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN8OSNumberD2Ev"
+    },
+    {
+      "original": "0xfffffe000b328d24",
+      "original_size": 48,
+      "original_sha256": "ca31ed77a46efe0b2f98f8fa90c096cc7d39b75b5006b813e84c740ea776d12f",
+      "native_symbol": "__ZN5OSSetC2EPK11OSMetaClass",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN5OSSetC2EPK11OSMetaClass"
+    },
+    {
+      "original": "0xfffffe000b328d84",
+      "original_size": 124,
+      "original_sha256": "0759b0c42e9382524268ea77ab78ba86c62ee5b7e84d4b34b08116f0e3a4eddb",
+      "native_symbol": "__ZN5OSSetD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN5OSSetD2Ev"
+    },
+    {
+      "original": "0xfffffe000b348140",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN8OSActionD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN8OSActionD2Ev"
+    },
+    {
+      "original": "0xfffffe000b34a84c",
+      "original_size": 288,
+      "original_sha256": "e5c7cfa2b3595cd0d8737d7b1efdaa1a29deabb47e78225b2f7202f4be630e62",
+      "native_symbol": "__ZN9IOService12Start_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOService12Start_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E"
+    },
+    {
+      "original": "0xfffffe000b34a96c",
+      "original_size": 288,
+      "original_sha256": "dc2c9239bd9e5b73178436de74a75c76eb8a25142fcd2b2735ef592c221ae6fb",
+      "native_symbol": "__ZN9IOService11Stop_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOService11Stop_InvokeE5IORPCP15OSMetaClassBasePFiS2_PS_E"
+    },
+    {
+      "original": "0xfffffe000b385f90",
+      "original_size": 44,
+      "original_sha256": "7328fde285874095eab875ded245e4678792ae5691c40537761c118fc51f2625",
+      "native_symbol": "__ZN9IOServiceC2EPK11OSMetaClass",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOServiceC2EPK11OSMetaClass"
+    },
+    {
+      "original": "0xfffffe000b385fe8",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN9IOServiceD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOServiceD2Ev"
+    },
+    {
+      "original": "0xfffffe000b388cdc",
+      "original_size": 16,
+      "original_sha256": "83f12381243cf29001bbd3eab7f216c21828d2dbe0ff9e588bf1ea7b36591429",
+      "native_symbol": "__ZN9IOService11getPlatformEv",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOService11getPlatformEv"
+    },
+    {
+      "original": "0xfffffe000b388cec",
+      "original_size": 16,
+      "original_sha256": "8fb55c3b542d12343720bc1e68eb4f9af911f54478706803d7a01b97a797b2ba",
+      "native_symbol": "__ZN9IOService15getPMRootDomainEv",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOService15getPMRootDomainEv"
+    },
+    {
+      "original": "0xfffffe000b388cfc",
+      "original_size": 16,
+      "original_sha256": "22c85d27bca0dffa2f294932dff7f3efeeaa34cb1a92f1c4c27e0fea9425ee5e",
+      "native_symbol": "__ZN9IOService18getResourceServiceEv",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOService18getResourceServiceEv"
+    },
+    {
+      "original": "0xfffffe000b3b38e0",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN6IOPMGRD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN6IOPMGRD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3b6f40",
+      "original_size": 44,
+      "original_sha256": "19aad0f9246c5e1e5eaa3fa46532997f4e4fca76b778e6551809d1043b0deb65",
+      "native_symbol": "__ZN13IOEventSourceC2EPK11OSMetaClass",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN13IOEventSourceC2EPK11OSMetaClass"
+    },
+    {
+      "original": "0xfffffe000b3b6f98",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN13IOEventSourceD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN13IOEventSourceD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3b981c",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN13IOCommandGateD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN13IOCommandGateD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3ba1a8",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN9IOCommandD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN9IOCommandD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3be75c",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN18IOTimerEventSourceD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN18IOTimerEventSourceD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3bff80",
+      "original_size": 180,
+      "original_sha256": "0e10dd36475f83ce61c887f9a73b331ce294f32ce8933ace7dd60beb6f7010bf",
+      "native_symbol": "__ZN24IOBufferMemoryDescriptorD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN24IOBufferMemoryDescriptorD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3c3804",
+      "original_size": 152,
+      "original_sha256": "e3116b937b8b9a52fed074e0557de9a15dad91d105047beac72a6d7f508d0e69",
+      "native_symbol": "__ZN12IODMACommandD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN12IODMACommandD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3e1fec",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN12IOPlatformIOD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN12IOPlatformIOD2Ev"
+    },
+    {
+      "original": "0xfffffe000b3e3c5c",
+      "original_size": 72,
+      "original_sha256": "e7c62d6fcadb08be7d71e281c11b1d45c02f4b3d1dce2a3dd8ffafa5322fb527",
+      "native_symbol": "__ZN24IOCPUInterruptControllerC2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN24IOCPUInterruptControllerC2Ev"
+    },
+    {
+      "original": "0xfffffe000b3e3cec",
+      "original_size": 136,
+      "original_sha256": "238120ed60c8f9851e82ae8b8be6a5cf9651d310623b7ceff686c60ffe1737ba",
+      "native_symbol": "_IOCPURunPlatformQuiesceActions",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _IOCPURunPlatformQuiesceActions"
+    },
+    {
+      "original": "0xfffffe000b3e3d74",
+      "original_size": 136,
+      "original_sha256": "0a644ecc11ae4c6fbc7d02d4f0283cd5b3184a4b2b6d3539c749057db14e91c7",
+      "native_symbol": "_IOCPURunPlatformActiveActions",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _IOCPURunPlatformActiveActions"
+    },
+    {
+      "original": "0xfffffe000b3f733c",
+      "original_size": 44,
+      "original_sha256": "4cd0f43bd3bcb6cd8b265cdafc1e0380a4107d218b1347433808d8cbca2c9fda",
+      "native_symbol": "__ZN21IOInterruptControllerC2EPK11OSMetaClass",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN21IOInterruptControllerC2EPK11OSMetaClass"
+    },
+    {
+      "original": "0xfffffe000b40db44",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN17IOSharedDataQueueD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN17IOSharedDataQueueD2Ev"
+    },
+    {
+      "original": "0xfffffe000b411dc4",
+      "original_size": 592,
+      "original_sha256": "153fc7a0d9fea4c1c2e228a98cb182f844633c8e7c9b652a27b4a69082d07c83",
+      "native_symbol": "__ZN10IOReporter19configureAllReportsEP5OSSetP19IOReportChannelListjPvS4_",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN10IOReporter19configureAllReportsEP5OSSetP19IOReportChannelListjPvS4_"
+    },
+    {
+      "original": "0xfffffe000b436824",
+      "original_size": 16,
+      "original_sha256": "36c614153927e889ba546ff5d63d9e12d41556108c9ba5f965a537c849f64fef",
+      "native_symbol": "__ZN24IOProviderPropertyMergerD2Ev",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 __ZN24IOProviderPropertyMergerD2Ev"
+    },
+    {
+      "original": "0xfffffe000b4c5900",
+      "original_size": 84,
+      "original_sha256": "8345a617274c609fda0d0f914d1c4056d106b5251f3152cb992449bc5004adca",
+      "native_symbol": "_memset_s",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _memset_s"
+    },
+    {
+      "original": "0xfffffe000b4c6930",
+      "original_size": 5840,
+      "original_sha256": "fa60cce74864cd4677ea5c77cca74829f26d0727e2b7342fe418edcd0d80ec1a",
+      "native_symbol": "_memset",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _memset"
+    },
+    {
+      "original": "0xfffffe000b4d6040",
+      "original_size": 28,
+      "original_sha256": "5e8a8c73e1698b79120daf553433494d1e34cac9fa157b1f8b0a42564a97fcf8",
+      "native_symbol": "_SecureDTGetProperty",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _SecureDTGetProperty"
+    },
+    {
+      "original": "0xfffffe000b4d6270",
+      "original_size": 664,
+      "original_sha256": "260f903e5d91e046f9f56f12622467ce53d649066e2923c585a716d4abcc72af",
+      "native_symbol": "_SecureDTLookupEntry",
+      "evidence": "Verified 24B119 com.apple.kernel link-order & body match against 24A446 _SecureDTLookupEntry"
+    },
+    {
+      "original": "0xfffffe000b34ae84",
+      "original_size": 276,
+      "original_sha256": "85f0c72a06561683c5a5e485e232b41e6a7494dc66fa8b50cc72c918ce23b9e7",
+      "native_symbol": "__ZN9IOService20SetProperties_InvokeE5IORPCP15OSMetaClassBasePFiS2_P12OSDictionaryE",
+      "evidence": "Verified 24B119 exact size (276B) & link-order match against 24A446 __ZN9IOService20SetProperties_InvokeE5IORPCP15OSMetaClassBasePFiS2_P12OSDictionaryE"
+    },
+    {
+      "original": "0xfffffe000b44a010",
+      "original_size": 96,
+      "original_sha256": "853456dadce62f6e7a7c8ce4d38498a1bf53f3faa05d2ce00a37ae8649a7e044",
+      "native_symbol": "__ZN17IONVRAMController15registerServiceEj",
+      "evidence": "Verified 24B119 exact size (96B) & link-order match against 24A446 __ZN17IONVRAMController15registerServiceEj"
+    }
+  ],
+  "data": [
+    {
+      "original": "0xfffffe0007f0fb30",
+      "native_symbol": "__ZN5IOCPU9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot between __ZTV12IOPlatformIO and __ZTV5IOCPU"
+    },
+    {
+      "original": "0xfffffe0007f17678",
+      "native_symbol": "__ZN8OSAction9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot (verified via IOHIDFamily)"
+    },
+    {
+      "original": "0xfffffe0007f17730",
+      "native_symbol": "__ZN12OSCollection9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot (verified via IOSurface)"
+    },
+    {
+      "original": "0xfffffe0007f17738",
+      "native_symbol": "__ZN8OSObject9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot (verified via IOHIDFamily/IOSurface)"
+    },
+    {
+      "original": "0xfffffe0007f177c0",
+      "native_symbol": "__ZN12IOUserClient9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot (+0x88 after OSObject::metaClass)"
+    },
+    {
+      "original": "0xfffffe0007f44d58",
+      "native_symbol": "__ZN18IOMemoryDescriptor9metaClassE",
+      "evidence": "24B119 __DATA_CONST metaClass pointer slot between IOTimerEventSource::metaClass and __ZTV17IONVRAMController"
+    },
+    {
+      "original": "0xfffffe000b79c680",
+      "native_symbol": "_vfs_smr",
+      "evidence": "24B119 __DATA _vfs_smr (verified via APFS)"
+    },
+    {
+      "original": "0xfffffe000b79c900",
+      "native_symbol": "_vnop_searchfs_desc",
+      "evidence": "24B119 __DATA _vnop_searchfs_desc (+0x280 after _vfs_smr, identical to 24A446)"
+    },
+    {
+      "original": "0xfffffe000b79cbc8",
+      "native_symbol": "_iftovt_tab",
+      "evidence": "24B119 __DATA _iftovt_tab (+0x548 after _vfs_smr, identical to 24A446)"
+    },
+    {
+      "original": "0xfffffe000b7c9538",
+      "native_symbol": "_audio_active",
+      "evidence": "24B119 __DATA _audio_active between _kext_assertions_enable and _decmpfs_ctx"
+    },
+    {
+      "original": "0xfffffe000b816280",
+      "native_symbol": "_libmalloc_experiment_factors",
+      "evidence": "24B119 __DATA _libmalloc_experiment_factors (verified via APFS)"
+    },
+    {
+      "original": "0xfffffe000b834e38",
+      "native_symbol": "_gIODTPHandleKey",
+      "evidence": "24B119 __DATA _gIODTPHandleKey between _gIODTNameKey and _gIORegistryLock"
+    },
+    {
+      "original": "0xfffffe000b836d20",
+      "native_symbol": "__ZN17IONVRAMController10gMetaClassE",
+      "evidence": "24B119 __DATA IONVRAMController::gMetaClass"
+    },
+    {
+      "original": "0xfffffe000b837140",
+      "native_symbol": "_gIOAllCPUInitializedKey",
+      "evidence": "24B119 __DATA _gIOAllCPUInitializedKey between _gIONameKey and _gIODTTypeKey"
+    },
+    {
+      "original": "0xfffffe000b8374e0",
+      "native_symbol": "__NSConcreteStackBlock",
+      "evidence": "24B119 __DATA __NSConcreteStackBlock (verified 111 votes across 10 kexts)"
+    },
+    {
+      "original": "0xfffffe000b79d0b0",
+      "native_symbol": "_vnop_getnamedstream_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_getnamedstream'"
+    },
+    {
+      "original": "0xfffffe000b79d0f0",
+      "native_symbol": "_vnop_makenamedstream_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_makenamedstream'"
+    },
+    {
+      "original": "0xfffffe000b79d130",
+      "native_symbol": "_vnop_removenamedstream_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_removenamedstream'"
+    },
+    {
+      "original": "0xfffffe000b79d228",
+      "native_symbol": "_vnop_create_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_create'"
+    },
+    {
+      "original": "0xfffffe000b79d2a8",
+      "native_symbol": "_vnop_mknod_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_mknod'"
+    },
+    {
+      "original": "0xfffffe000b79d2e8",
+      "native_symbol": "_vnop_setattr_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_setattr'"
+    },
+    {
+      "original": "0xfffffe000b79d328",
+      "native_symbol": "_vnop_write_desc",
+      "evidence": "vnodeop_desc struct +0x08 points to 'vnop_write'"
+    },
+    {
+      "original": "0xfffffe000b7bfce8",
+      "native_symbol": "_kext_assertions_enable",
+      "evidence": "BSS global at exact -0xf4000 delta from 24A446 _kext_assertions_enable (0xfffffe000b8b3ce8), referenced by IOHIDFamily GOT"
+    }
+  ],
+  "sites": [
+    {
+      "site": "0xfffffe000817e650",
+      "native_symbol": "_unixnu_kernel_stack_shift",
+      "evidence": "24B119 AppleMobileFileIntegrity GOT slot for PAGE_SHIFT_CONST bound to _unixnu_kernel_stack_shift for 4 KiB kernel stack alignment check (CoreEntitlements DER iterator)."
+    },
+    {
+      "site": "0xfffffe0007fcd620",
+      "native_symbol": "_processor_info",
+      "evidence": "24B119 AppleARMWatchdogTimer authenticated GOT slot for PROCESSOR_BASIC_INFO."
+    },
+    {
+      "site": "0xfffffe0007fcd660",
+      "native_symbol": "_PE_arm_debug_panic_hook",
+      "native_section": [
+        "__DATA",
+        "__data"
+      ],
+      "evidence": "24B119 AppleARMWatchdogTimer panic callback hook GOT slot."
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "build": "24B119",
+  "closure_count": 39,
+  "mapping_complete": true,
+  "missing": {},
+  "stubbed": {
+    "com.apple.security.Image4": {
+      "0xfffffff00b1baee8": 1,
+      "0xfffffff00b1baf60": 1,
+      "0xfffffff00b1bafcc": 1,
+      "0xfffffff00b1bafec": 1
+    }
+  },
+  "candidate_sha256": "17b71af7acf32db40b6de705dd4904359b2ad9359ace6925b28ccf6668ce0432"
+}

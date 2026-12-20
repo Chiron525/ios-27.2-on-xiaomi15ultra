@@ -1,0 +1,12 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -131,7 +131,7 @@
+ TUNABLE_DT_WRITEABLE(sched_hygiene_mode_t, interrupt_masked_debug_mode,
+     "machine-timeouts", "interrupt-masked-debug-mode",
+     "interrupt-masked-debug-mode",
+-    SCHED_HYGIENE_MODE_PANIC,
++    SCHED_HYGIENE_MODE_TRACE,
+     TUNABLE_DT_CHECK_CHOSEN);
+ 
+ MACHINE_TIMEOUT_DEV_WRITEABLE(interrupt_masked_timeout, "interrupt-masked",

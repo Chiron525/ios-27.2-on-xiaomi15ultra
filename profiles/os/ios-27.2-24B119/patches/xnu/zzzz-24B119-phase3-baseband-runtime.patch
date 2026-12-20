@@ -1,0 +1,349 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8903,6 +8903,337 @@
+ 	kprintf("XGPU XBT RUNTIME lib=%d/%d bin=%d/%d\n", lib_stage, lib_error, bin_stage, bin_error);
+ }
+ 
++#define XUANYUAN_BB_SUPPORT "/System/Library/Frameworks/CoreTelephony.framework/Support"
++#define XUANYUAN_BB_DAEMON XUANYUAN_BB_SUPPORT "/CommCenter"
++#define XUANYUAN_BB_DYLIB "/usr/lib/libXuanyuanBaseband.dylib"
++#define XUANYUAN_BB_ABM_SUPPORT "/System/Library/PrivateFrameworks/ABMHelper.framework/Support"
++#define XUANYUAN_BB_ABM_HELPER XUANYUAN_BB_ABM_SUPPORT "/abm-helper"
++#define XUANYUAN_BB_ABM_SOURCE "/private/var/ngpu/baseband-abm"
++
++/* Preserve each stock sibling vnode, including the root of CTParser's subtree. */
++static const char *const xuanyuan_bb_siblings[] = {
++	XUANYUAN_BB_SUPPORT "/CTParser.framework",
++	XUANYUAN_BB_SUPPORT "/CommCenterMobileHelper",
++	XUANYUAN_BB_SUPPORT "/CommCenterRootHelper",
++	XUANYUAN_BB_SUPPORT "/CompressionConfig.plist",
++	XUANYUAN_BB_SUPPORT "/SE13Overrides.plist",
++	XUANYUAN_BB_SUPPORT "/TextToBinaryMap.plist",
++	XUANYUAN_BB_SUPPORT "/default_factors_800.pb",
++	XUANYUAN_BB_SUPPORT "/default_factors_801.pb",
++	XUANYUAN_BB_SUPPORT "/default_factors_802.pb",
++	XUANYUAN_BB_SUPPORT "/default_factors_803.pb",
++	XUANYUAN_BB_SUPPORT "/default_factors_861.pb",
++	XUANYUAN_BB_SUPPORT "/default_tech.plist",
++	XUANYUAN_BB_SUPPORT "/lasdcdma.db",
++	XUANYUAN_BB_SUPPORT "/lasdgsm.db",
++	XUANYUAN_BB_SUPPORT "/lasdlte.db",
++	XUANYUAN_BB_SUPPORT "/lasdnr.db",
++	XUANYUAN_BB_SUPPORT "/lasdscdma.db",
++	XUANYUAN_BB_SUPPORT "/lasdumts.db",
++	XUANYUAN_BB_SUPPORT "/tech_config.plist",
++};
++static const char *const xuanyuan_bb_other_libraries[] = {
++	"/usr/lib/dyld",
++	"/usr/lib/QcaBTType0.dylib",
++	"/usr/lib/UniXNUAppSync.dylib",
++};
++
++static int xuanyuan_bb_userland_stage;
++static int xuanyuan_bb_userland_error;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_bb_userland_stage, CTLFLAG_RD | CTLFLAG_LOCKED,
++    &xuanyuan_bb_userland_stage, 0, "24B119 baseband userland stage");
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_bb_userland_error, CTLFLAG_RD | CTLFLAG_LOCKED,
++    &xuanyuan_bb_userland_error, 0, "24B119 baseband userland stage error");
++
++struct xuanyuan_bb_image {
++	uint8_t *data;
++	size_t allocation;
++	size_t size;
++};
++
++static bool
++xuanyuan_bb_runtime_enabled(void)
++{
++	DTEntry entry;
++	unsigned size;
++	const void *value;
++	static const char compatible[] = "baseband,mav25";
++	return SecureDTLookupEntry(0, "/baseband", &entry) == kSuccess &&
++	       SecureDTGetProperty(entry, "compatible", &value, &size) == kSuccess &&
++	       value && size >= sizeof(compatible) && !memcmp(value, compatible, sizeof(compatible));
++}
++
++static int
++xuanyuan_bb_stage_daemon(vnode_t input, struct xuanyuan_bb_image *image, vfs_context_t ctx)
++{
++	static const char updated_path[] = "/private/var/ngpu/baseband-bin/CommCenter";
++	const size_t max_daemon = 64 * 1024 * 1024;
++	vnode_t stock = NULLVP;
++	uint8_t *delta = NULL;
++	size_t delta_size = 0, stock_size = 0;
++	struct xuanyuan_bt_delta header;
++	int error = xuanyuan_bt_size(input, 512 * 1024, &delta_size, ctx);
++	if (error) {
++		return error;
++	}
++	if (delta_size < sizeof(header)) {
++		return EINVAL;
++	}
++	delta = kalloc_data(delta_size, Z_WAITOK);
++	if (!delta) {
++		return ENOMEM;
++	}
++	if ((error = xuanyuan_bt_file(input, delta, delta_size, ctx))) {
++		goto done;
++	}
++	memcpy(&header, delta, sizeof(header));
++	if (memcmp(header.magic, "XBTDEL01", sizeof(header.magic)) ||
++	    !header.original_bytes || header.original_bytes > max_daemon ||
++	    !header.updated_bytes || header.updated_bytes > max_daemon ||
++	    !header.records || header.records > 256) {
++		error = EINVAL;
++		goto done;
++	}
++	if ((error = vnode_open(XUANYUAN_BB_DAEMON, FREAD | O_NOFOLLOW, 0, 0, &stock, ctx)) ||
++	    (error = xuanyuan_bt_size(stock, max_daemon, &stock_size, ctx))) {
++		goto done;
++	}
++	if (stock_size != header.original_bytes) {
++		error = EINVAL;
++		goto done;
++	}
++	image->allocation = MAX(stock_size, header.updated_bytes);
++	image->size = header.updated_bytes;
++	image->data = kalloc_data(image->allocation, Z_WAITOK | Z_ZERO);
++	if (!image->data) {
++		error = ENOMEM;
++		goto done;
++	}
++	if ((error = xuanyuan_bt_file(stock, image->data, stock_size, ctx))) {
++		goto done;
++	}
++	if (!xuanyuan_bt_digest(image->data, stock_size, header.before)) {
++		error = EINVAL;
++		goto done;
++	}
++	if (!(error = xuanyuan_bt_delta_apply(&header, delta, delta_size, image->data))) {
++		error = native_gpu_addon_write(updated_path, image->data, image->size, 0755, ctx);
++		if (error == -1) {
++			error = 0;
++		}
++	}
++done:
++	if (stock) {
++		vnode_close(stock, FREAD, ctx);
++	}
++	kfree_data(delta, delta_size);
++	return error;
++}
++
++static int
++xuanyuan_bb_save_vnodes(const char *const *paths, vnode_t *vnodes, size_t count,
++    size_t required, vfs_context_t ctx)
++{
++	for (size_t i = 0; i < count; ++i) {
++		int error = vnode_lookup(paths[i], 0, &vnodes[i], ctx);
++		if (error && (i < required || error != ENOENT)) {
++			return error;
++		}
++	}
++	return 0;
++}
++
++static int
++xuanyuan_bb_match_vnodes(const char *const *paths, const vnode_t *vnodes, size_t count,
++    unsigned *matched, vfs_context_t ctx)
++{
++	for (size_t i = 0; i < count; ++i) {
++		vnode_t visible = NULLVP;
++		int error = vnode_lookup(paths[i], 0, &visible, ctx);
++		bool same = visible == vnodes[i];
++		if (visible) {
++			vnode_put(visible);
++		}
++		if (error && error != ENOENT) {
++			return error;
++		}
++		if (!same) {
++			return EIO;
++		}
++		++*matched;
++	}
++	return 0;
++}
++
++static void
++xuanyuan_bb_put_vnodes(vnode_t *vnodes, size_t count)
++{
++	for (size_t i = 0; i < count; ++i) {
++		if (vnodes[i]) {
++			vnode_put(vnodes[i]);
++		}
++	}
++}
++
++static int
++xuanyuan_bb_check_helper(vfs_context_t ctx)
++{
++	static const char source[] = XUANYUAN_BB_ABM_SOURCE "/abm-helper";
++	const size_t expected_size = 82512;
++	vnode_t backing = NULLVP, visible = NULLVP;
++	uint8_t *data = NULL;
++	size_t size = 0;
++	int error;
++	if ((error = vnode_open(source, FREAD | O_NOFOLLOW, 0, 0, &backing, ctx)) ||
++	    (error = xuanyuan_bt_size(backing, expected_size, &size, ctx)) ||
++	    (error = vnode_open(XUANYUAN_BB_ABM_HELPER, FREAD | O_NOFOLLOW, 0, 0, &visible, ctx))) {
++		goto done;
++	}
++	if (size != expected_size) {
++		error = EINVAL;
++		goto done;
++	}
++	data = kalloc_data(size, Z_WAITOK);
++	if (!data) {
++		error = ENOMEM;
++		goto done;
++	}
++	error = xuanyuan_bt_file(backing, data, size, ctx);
++	if (!error && !native_gpu_addon_equal(visible, data, size, 0755, ctx)) {
++		error = EIO;
++	}
++done:
++	if (backing) {
++		vnode_close(backing, FREAD, ctx);
++	}
++	if (visible) {
++		vnode_close(visible, FREAD, ctx);
++	}
++	if (data) {
++		kfree_data(data, size);
++	}
++	return error;
++}
++
++static int
++xuanyuan_bb_unmount(proc_t p, user_addr_t scratch, const char *target, size_t target_size)
++{
++	struct unmount_args request = {.path = scratch + 0x620, .flags = 0};
++	int32_t result = 0;
++	int error = copyout(target, request.path, target_size);
++	if (!error) {
++		error = unmount(p, &request, &result);
++	}
++	kprintf("XGPU XBB RUNTIME unmount %s=%d\n", target, error);
++	return error;
++}
++
++static void
++xuanyuan_bb_mount_runtime(proc_t p, user_addr_t scratch)
++{
++	if (!xuanyuan_bb_runtime_enabled()) {
++		return;
++	}
++	static const char delta_path[] = "/private/var/ngpu/baseband-runtime/CommCenter.delta";
++	static const char binaries[] = "/private/var/ngpu/baseband-bin", bin_target[] = XUANYUAN_BB_SUPPORT;
++	static const char libraries[] = "/private/var/ngpu/baseband-lib", lib_target[] = "/usr/lib";
++	static const char abm[] = XUANYUAN_BB_ABM_SOURCE, abm_target[] = XUANYUAN_BB_ABM_SUPPORT;
++	const size_t sibling_count = sizeof(xuanyuan_bb_siblings) / sizeof(xuanyuan_bb_siblings[0]);
++	const size_t library_count = sizeof(xuanyuan_bb_other_libraries) / sizeof(xuanyuan_bb_other_libraries[0]);
++	vnode_t stock_siblings[sizeof(xuanyuan_bb_siblings) / sizeof(xuanyuan_bb_siblings[0])] = {0};
++	vnode_t stock_libraries[sizeof(xuanyuan_bb_other_libraries) / sizeof(xuanyuan_bb_other_libraries[0])] = {0};
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t input = NULLVP, updated = NULLVP;
++	struct xuanyuan_bb_image image = {0};
++	unsigned siblings_matched = 0, libraries_matched = 0;
++	volatile int lib_stage = 0, lib_error = 0, bin_stage = 0, bin_error = 0, abm_stage = 0, abm_error = 0;
++	bool keep_library = false;
++	int error = vnode_open(delta_path, FREAD | O_NOFOLLOW, 0, 0, &input, ctx);
++	if (!error) {
++		error = xuanyuan_bb_stage_daemon(input, &image, ctx);
++		vnode_close(input, FREAD, ctx);
++	}
++	if (error) {
++		goto done;
++	}
++	xuanyuan_bb_userland_stage = 1;
++	if ((error = xuanyuan_bb_save_vnodes(xuanyuan_bb_siblings, stock_siblings, sibling_count, sibling_count, ctx)) ||
++	    (error = xuanyuan_bb_save_vnodes(xuanyuan_bb_other_libraries, stock_libraries, library_count, 1, ctx))) {
++		goto done;
++	}
++	native_gpu_addon_mount(p, scratch, 0x600, libraries, sizeof(libraries), lib_target, sizeof(lib_target),
++	    "/usr/lib/dyld", XUANYUAN_BB_DYLIB, &lib_stage, &lib_error);
++	if (lib_stage != 5 || lib_error) {
++		error = lib_error ? lib_error : EIO;
++		goto done;
++	}
++	if ((error = xuanyuan_bb_match_vnodes(xuanyuan_bb_other_libraries, stock_libraries, library_count,
++	    &libraries_matched, ctx))) {
++		goto done;
++	}
++	xuanyuan_bb_userland_stage = 2;
++	native_gpu_addon_mount(p, scratch, 0x600, binaries, sizeof(binaries), bin_target, sizeof(bin_target),
++	    XUANYUAN_BB_SUPPORT "/CommCenterMobileHelper", XUANYUAN_BB_SUPPORT "/QcomBaseband.runtime",
++	    &bin_stage, &bin_error);
++	if (bin_stage != 5 || bin_error) {
++		error = bin_error ? bin_error : EIO;
++		goto done;
++	}
++	if ((error = xuanyuan_bb_match_vnodes(xuanyuan_bb_siblings, stock_siblings, sibling_count, &siblings_matched, ctx))) {
++		goto done;
++	}
++	error = vnode_open(XUANYUAN_BB_DAEMON, FREAD | O_NOFOLLOW, 0, 0, &updated, ctx);
++	if (error) {
++		goto done;
++	}
++	if (!native_gpu_addon_equal(updated, image.data, image.size, 0755, ctx)) {
++		error = EIO;
++	}
++	vnode_close(updated, FREAD, ctx);
++	if (error) {
++		goto done;
++	}
++
++	/* Stock 24B119 ABMHelper Support contains only abm-helper. */
++	native_gpu_addon_mount(p, scratch, 0x600, abm, sizeof(abm), abm_target, sizeof(abm_target),
++	    abm_target, XUANYUAN_BB_ABM_HELPER, &abm_stage, &abm_error);
++	if (abm_stage != 5 || abm_error) {
++		error = abm_error ? abm_error : EIO;
++		goto done;
++	}
++	if ((error = xuanyuan_bb_check_helper(ctx))) {
++		goto done;
++	}
++	xuanyuan_bb_userland_stage = 3;
++done:
++	xuanyuan_bb_put_vnodes(stock_siblings, sibling_count);
++	xuanyuan_bb_put_vnodes(stock_libraries, library_count);
++	if (error) {
++		if (abm_stage >= 3 && xuanyuan_bb_unmount(p, scratch, abm_target, sizeof(abm_target))) {
++			keep_library = true;
++		}
++		if (bin_stage >= 3 && xuanyuan_bb_unmount(p, scratch, bin_target, sizeof(bin_target))) {
++			keep_library = true;
++		}
++		if (!keep_library && lib_stage >= 3) {
++			xuanyuan_bb_unmount(p, scratch, lib_target, sizeof(lib_target));
++		}
++	}
++	if (image.data) {
++		kfree_data(image.data, image.allocation);
++	}
++	xuanyuan_bb_userland_error = error;
++	kprintf("XGPU XBB RUNTIME stage=%d error=%d siblings=%u abm=%d/%d\n",
++	    xuanyuan_bb_userland_stage, error, siblings_matched, abm_stage, abm_error);
++}
++
++#undef XUANYUAN_BB_ABM_SOURCE
++#undef XUANYUAN_BB_ABM_HELPER
++#undef XUANYUAN_BB_ABM_SUPPORT
++#undef XUANYUAN_BB_DYLIB
++#undef XUANYUAN_BB_DAEMON
++#undef XUANYUAN_BB_SUPPORT
++
+ static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -9014,6 +9345,7 @@
+ 		printf("[appsync-runtime] library=%d/%d\n", as_lib_stage, as_lib_status);
+ 	}
+ 	xuanyuan_bt_mount_runtime(p, scratch, appsync_enabled == 1);
++	xuanyuan_bb_mount_runtime(p, scratch);
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);

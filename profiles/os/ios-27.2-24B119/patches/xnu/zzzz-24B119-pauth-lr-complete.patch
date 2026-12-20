@@ -1,0 +1,148 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -769,15 +769,58 @@
+ {
+ 	uint64_t lr = get_saved_state_lr(state);
+ 	uint64_t sp = get_saved_state_sp(state);
+-	if (w == 0xdac1a7feu) {
++	if (w == 0xdac1a7feu || w == 0xdac187feu) {
++		/* pacibsppc / pacnbibsppc -> pacibsp */
+ 		asm volatile("pacib %0, %1" : "+r"(lr) : "r"(sp));
+ 		set_user_saved_state_lr(state, (register_t)lr);
+ 		xy_t8160_advance_pc(state, true);
+-	} else if (w == 0xdac1a3feu) {
++	} else if (w == 0xdac1a3feu || w == 0xdac183feu) {
++		/* paciasppc / pacnbiasppc -> paciasp */
+ 		asm volatile("pacia %0, %1" : "+r"(lr) : "r"(sp));
+ 		set_user_saved_state_lr(state, (register_t)lr);
+ 		xy_t8160_advance_pc(state, true);
+-	} else if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac19c1eu) {
++	} else if (w == 0xdac18ffeu) {
++		/* pacib171615 -> pacib1716 */
++		uint64_t x17 = get_saved_state_reg(state, 17);
++		uint64_t x16 = get_saved_state_reg(state, 16);
++		asm volatile("pacib %0, %1" : "+r"(x17) : "r"(x16));
++		set_user_saved_state_reg(state, 17, (register_t)x17);
++		xy_t8160_advance_pc(state, true);
++	} else if (w == 0xdac18bfeu) {
++		/* pacia171615 -> pacia1716 */
++		uint64_t x17 = get_saved_state_reg(state, 17);
++		uint64_t x16 = get_saved_state_reg(state, 16);
++		asm volatile("pacia %0, %1" : "+r"(x17) : "r"(x16));
++		set_user_saved_state_reg(state, 17, (register_t)x17);
++		xy_t8160_advance_pc(state, true);
++	} else if (w == 0xdac1bffeu) {
++		/* autib171615 -> autib1716 */
++		uint64_t x17 = get_saved_state_reg(state, 17);
++		uint64_t x16 = get_saved_state_reg(state, 16);
++		uint64_t stripped = x17;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacib %0, %1" : "+r"(expected) : "r"(x16));
++		if (expected != x17) {
++			return false;
++		}
++		set_user_saved_state_reg(state, 17, (register_t)stripped);
++		xy_t8160_advance_pc(state, true);
++	} else if (w == 0xdac1bbfeu) {
++		/* autia171615 -> autia1716 */
++		uint64_t x17 = get_saved_state_reg(state, 17);
++		uint64_t x16 = get_saved_state_reg(state, 16);
++		uint64_t stripped = x17;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacia %0, %1" : "+r"(expected) : "r"(x16));
++		if (expected != x17) {
++			return false;
++		}
++		set_user_saved_state_reg(state, 17, (register_t)stripped);
++		xy_t8160_advance_pc(state, true);
++	} else if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
++		/* autibsppc (#imm / Xm) -> autibsp */
+ 		uint64_t stripped = lr;
+ 		asm volatile("xpaci %0" : "+r"(stripped));
+ 		uint64_t expected = stripped;
+@@ -787,7 +830,8 @@
+ 		}
+ 		set_user_saved_state_lr(state, (register_t)stripped);
+ 		xy_t8160_advance_pc(state, true);
+-	} else if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
++	} else if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1901eu) {
++		/* autiasppc (#imm / Xm) -> autiasp */
+ 		uint64_t stripped = lr;
+ 		asm volatile("xpaci %0" : "+r"(stripped));
+ 		uint64_t expected = stripped;
+@@ -797,7 +841,8 @@
+ 		}
+ 		set_user_saved_state_lr(state, (register_t)stripped);
+ 		xy_t8160_advance_pc(state, true);
+-	} else if ((w & 0xffe0001fu) == 0x5520001fu || (w & 0xfffffc1fu) == 0xd61f0c1eu) {
++	} else if ((w & 0xffe0001fu) == 0x5520001fu || ((w & 0xffffffe0u) == 0xd65f0fe0u && (w & 0x1fu) != 31u)) {
++		/* retabsppc (#imm / Xm) -> retab */
+ 		uint64_t stripped = lr;
+ 		asm volatile("xpaci %0" : "+r"(stripped));
+ 		uint64_t expected = stripped;
+@@ -806,7 +851,8 @@
+ 			return false;
+ 		}
+ 		set_user_saved_state_pc(state, (register_t)stripped);
+-	} else if ((w & 0xffe0001fu) == 0x5500001fu || (w & 0xfffffc1fu) == 0xd61f081eu) {
++	} else if ((w & 0xffe0001fu) == 0x5500001fu || ((w & 0xffffffe0u) == 0xd65f0be0u && (w & 0x1fu) != 31u)) {
++		/* retaasppc (#imm / Xm) -> retaa */
+ 		uint64_t stripped = lr;
+ 		asm volatile("xpaci %0" : "+r"(stripped));
+ 		uint64_t expected = stripped;
+@@ -829,27 +875,43 @@
+ xy_t8160_rewrite_word(uint32_t w, bool *is_pauth)
+ {
+ 	*is_pauth = false;
+-	if (w == 0xdac1a7feu) {
++	if (w == 0xdac1a7feu || w == 0xdac187feu) {
+ 		*is_pauth = true;
+-		return 0xd503237fu; /* pacibsppc -> pacibsp */
+-	}
+-	if (w == 0xdac1a3feu) {
++		return 0xd503237fu; /* pacibsppc / pacnbibsppc -> pacibsp */
++	}
++	if (w == 0xdac1a3feu || w == 0xdac183feu) {
+ 		*is_pauth = true;
+-		return 0xd503233fu; /* paciasppc -> paciasp */
+-	}
+-	if ((w & 0xffe0001fu) == 0x5520001fu || (w & 0xfffffc1fu) == 0xd61f0c1eu) {
++		return 0xd503233fu; /* paciasppc / pacnbiasppc -> paciasp */
++	}
++	if (w == 0xdac18ffeu) {
++		*is_pauth = true;
++		return 0xd503215fu; /* pacib171615 -> pacib1716 */
++	}
++	if (w == 0xdac18bfeu) {
++		*is_pauth = true;
++		return 0xd503211fu; /* pacia171615 -> pacia1716 */
++	}
++	if (w == 0xdac1bffeu) {
++		*is_pauth = true;
++		return 0xd50321dfu; /* autib171615 -> autib1716 */
++	}
++	if (w == 0xdac1bbfeu) {
++		*is_pauth = true;
++		return 0xd503219fu; /* autia171615 -> autia1716 */
++	}
++	if ((w & 0xffe0001fu) == 0x5520001fu || ((w & 0xffffffe0u) == 0xd65f0fe0u && (w & 0x1fu) != 31u)) {
+ 		*is_pauth = true;
+ 		return 0xd65f0fffu; /* retabsppc -> retab */
+ 	}
+-	if ((w & 0xffe0001fu) == 0x5500001fu || (w & 0xfffffc1fu) == 0xd61f081eu) {
++	if ((w & 0xffe0001fu) == 0x5500001fu || ((w & 0xffffffe0u) == 0xd65f0be0u && (w & 0x1fu) != 31u)) {
+ 		*is_pauth = true;
+ 		return 0xd65f0bffu; /* retaasppc -> retaa */
+ 	}
+-	if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac19c1eu) {
++	if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
+ 		*is_pauth = true;
+ 		return 0xd50323ffu; /* autibsppc -> autibsp */
+ 	}
+-	if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
++	if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1901eu) {
+ 		*is_pauth = true;
+ 		return 0xd50323bfu; /* autiasppc -> autiasp */
+ 	}

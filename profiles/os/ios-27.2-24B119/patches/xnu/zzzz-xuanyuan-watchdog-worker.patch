@@ -1,0 +1,43 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -506,6 +506,23 @@
+ 	return procs;
+ }
+ 
++/* The rtclock hook still enforces the test deadline. Use its existing
++ * Gunyah heartbeat service from a second execution context as well. */
++static uint64_t
++xy_watchdog_heartbeat(void)
++{
++	register uint64_t function __asm__("x0") = 0x86000007ull;
++	register uint64_t arg1 __asm__("x1") = 0;
++	register uint64_t arg2 __asm__("x2") = 0;
++	register uint64_t arg3 __asm__("x3") = 0;
++	__asm__ volatile("smc #0"
++	    : "+r"(function), "+r"(arg1), "+r"(arg2), "+r"(arg3)
++	    :
++	    : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
++	      "x14", "x15", "x16", "x17", "cc", "memory");
++	return function;
++}
++
+ static void
+ xy_log_thread(void *arg, wait_result_t result)
+ {
+@@ -544,7 +561,16 @@
+ 	xy_blocks = blocks;
+ 	__atomic_store_n(&xy_enabled, 1u, __ATOMIC_RELEASE);
+ 
++	uint32_t watchdog_worker = 0;
++	(void)PE_parse_boot_argn("xy-wdt-worker", &watchdog_worker, sizeof(watchdog_worker));
+ 	for (round_no = 1; round_no <= XY_LOG_MAX_ROUNDS; round_no++) {
++		if (watchdog_worker == 1u) {
++			const uint64_t result = xy_watchdog_heartbeat();
++			if (round_no == 1u || (round_no % 32u) == 0u) {
++				kprintf("XWDT WORKER round=%u result=%llx\n", round_no,
++				    (unsigned long long)result);
++			}
++		}
+ 		xy_round_text(round_no, mach_absolute_time());
+ 		assert_wait_timeout((event_t)&xy_started, THREAD_UNINT,
+ 		    XY_LOG_ROUND_MS, 1000000u);

@@ -1,0 +1,49 @@
+--- a/osfmk/mach/shared_region.h
++++ b/osfmk/mach/shared_region.h
+@@ -88,7 +88,7 @@
+ /* ARM64_TODO: move to higher memory */
+ #endif
+ #define SHARED_REGION_BASE_ARM64                0x180000000ULL
+-#define SHARED_REGION_SIZE_ARM64                0x180000000ULL
++#define SHARED_REGION_SIZE_ARM64                0x200000000ULL
+ #define SHARED_REGION_NESTING_BASE_ARM64        SHARED_REGION_BASE_ARM64
+ #define SHARED_REGION_NESTING_SIZE_ARM64        SHARED_REGION_SIZE_ARM64
+ #define SHARED_REGION_NESTING_MIN_ARM64         ?
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -1922,6 +1922,8 @@
+ 	}
+ done:
+ 	if (error != 0) {
++		kprintf("XGPU SRSETUP pid=%d err=%d files=%u maps=%u\n",
++		    proc_getpid(p), error, files_count, mappings_count);
+ 		shared_region_map_and_slide_cleanup(p, files_count, *sr_file_mappings, shared_region);
+ 		*sr_file_mappings = NULL;
+ 		*shared_region_ptr = NULL;
+@@ -2258,6 +2260,7 @@
+ 	unsigned int                  mappings_count;
+ 	struct shared_file_mapping_slide_np *mappings = NULL;
+ 	kern_return_t                 kr = KERN_SUCCESS;
++	uint32_t                      slide_amount = 0;
+ 
+ 	files_count = uap->files_count;
+ 	mappings_count = uap->mappings_count;
+@@ -2347,7 +2350,6 @@
+ 
+ 	uint32_t max_slide = shared_files[0].sf_slide;
+ 	uint32_t random_val;
+-	uint32_t slide_amount;
+ 
+ #if defined(__arm64__)
+ 	/*
+@@ -2428,6 +2430,10 @@
+ 
+ 	kr = _shared_region_map_and_slide(p, files_count, shared_files, mappings_count, mappings);
+ done:
++	if (kr != KERN_SUCCESS || proc_getpid(p) == 1) {
++		kprintf("XGPU SRMAP2 pid=%d files=%u maps=%u slide=0x%x kr=0x%x\n",
++		    proc_getpid(p), files_count, mappings_count, slide_amount, kr);
++	}
+ 	kfree_data(shared_files, files_count * sizeof(shared_files[0]));
+ 	kfree_data(mappings, mappings_count * sizeof(mappings[0]));
+ 

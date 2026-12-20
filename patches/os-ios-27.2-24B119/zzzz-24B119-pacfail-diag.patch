@@ -1,0 +1,39 @@
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -4247,7 +4247,7 @@
+ 			    &blob,
+ 			    csblob_add_flags);
+ 			xy_sig_t2 = mach_absolute_time();
+-			if (xy_sig_phase_n++ < 40) {
++			if (xy_sig_phase_n++ < 2) {
+ 				uint64_t xy_ns0 = 0, xy_ns1 = 0, xy_ns2 = 0;
+ 				absolutetime_to_nanoseconds(xy_sig_t0, &xy_ns0);
+ 				absolutetime_to_nanoseconds(xy_sig_t1, &xy_ns1);
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -3186,6 +3186,25 @@
+ 		panic_with_thread_kernel_state(msg, state);
+ 	}
+ 
++	{
++		extern uint64_t xy_t8160_exec_pages, xy_t8160_pauth_rewrites, xy_t8160_cpa_rewrites;
++		extern int proc_selfpid(void);
++		uint32_t win[6] = {0, 0, 0, 0, 0, 0};
++		uint64_t fpc = get_saved_state_pc(state);
++		if (fpc >= 16) {
++			COPYIN(fpc - 16, (char *)win, sizeof(win));
++		}
++		printf("XGPU PACFAIL pid=%d pc=0x%llx lr=0x%llx sp=0x%llx esr=0x%llx instr=0x%08x isa=%llu/%llu/%llu\n",
++		    proc_selfpid(), fpc, get_saved_state_lr(state), get_saved_state_sp(state), esr, instr,
++		    (unsigned long long)xy_t8160_exec_pages,
++		    (unsigned long long)xy_t8160_pauth_rewrites,
++		    (unsigned long long)xy_t8160_cpa_rewrites);
++		printf("XGPU PACFAIL2 x0=0x%llx x8=0x%llx x16=0x%llx x17=0x%llx w=%08x,%08x,%08x,%08x,%08x,%08x\n",
++		    get_saved_state_reg(state, 0), get_saved_state_reg(state, 8),
++		    get_saved_state_reg(state, 16), get_saved_state_reg(state, 17),
++		    win[0], win[1], win[2], win[3], win[4], win[5]);
++	}
++
+ 	codes[1] = instr;
+ 
+ 	exception_triage(exception, codes, numcodes);

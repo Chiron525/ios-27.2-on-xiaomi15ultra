@@ -1,0 +1,90 @@
+{
+  "kernelcache_sha256": "1aaf47dbc73650e3f9d967b3faf3a3d2c6cc880fe15fcf0296769963423ce59e",
+  "addresses": "original kernelcache VAs; add the prelink collection slide for the linked kernel",
+  "classes": {
+    "IOMobileFramebufferLegacy": {
+      "bundle": "com.apple.iokit.IOMobileGraphicsFamily",
+      "size": "0x1de0",
+      "vtable": "0xfffffe00083b06a8",
+      "slots": 379,
+      "base_slots": 168,
+      "meta_class": "0xfffffe000b9feb10",
+      "constructor": "0xfffffe000a25a474",
+      "destructor": "0xfffffe000a25a4ac",
+      "pure_virtual": "0xfffffe000b4c20f4",
+      "slot": {
+        "isMainDisplay": 186,
+        "getDotPitch": 190,
+        "supportedFrameInfo": 216,
+        "getDisplayDimensions": 261,
+        "startHardware": 305,
+        "kickSwapQueue": 307,
+        "completeCurrentSwap": 312,
+        "validateSwap": 313,
+        "getRefreshAttributes": 319,
+        "collectCompletionReports": 358
+      },
+      "pure_slots": [
+        214,
+        216,
+        257,
+        258,
+        324,
+        325,
+        358,
+        359,
+        366
+      ],
+      "field": {
+        "current_swap": "0x1a40",
+        "pending_head": "0x1a48",
+        "pending_tail": "0x1a50",
+        "vsync_clients": "0x1ab8",
+        "display_width": "0x1bf0",
+        "display_height": "0x1bf4"
+      },
+      "function": {
+        "vsync_notify": "0xfffffe000a263fb4",
+        "set_refresh_properties": "0xfffffe000a267f98"
+      }
+    },
+    "IOMFBSwapIORequest": {
+      "field": {
+        "source_rects": "0x11",
+        "destination_rects": "0x51",
+        "layers_updated": "0x3d8",
+        "layers_disabled": "0x3dc",
+        "background": "0x3e0",
+        "options": "0x3e4",
+        "destination_width": "0x3f0",
+        "destination_height": "0x3f4",
+        "surfaces": "0xb80",
+        "queue_next": "0xd38",
+        "queue_previous": "0xd40",
+        "request_id": "0x3d4"
+      }
+    },
+    "IOSurface": {
+      "bundle": "com.apple.iokit.IOSurface",
+      "function": {
+        "descriptor": "0xfffffe000a3fb558",
+        "width": "0xfffffe000a3fb64c",
+        "height": "0xfffffe000a3fb658",
+        "stride": "0xfffffe000a3fb670",
+        "allocation": "0xfffffe000a3f86b4",
+        "format": "0xfffffe000a3fb634",
+        "planes": "0xfffffe000a3fb6a0"
+      }
+    },
+    "IOHIDDevice": {
+      "bundle": "com.apple.iokit.IOHIDFamily",
+      "size": "0xd0",
+      "vtable": "0xfffffe0008390d50",
+      "slots": 207,
+      "base_slots": 168,
+      "meta_class": "0xfffffe000b9f6638",
+      "constructor": "0xfffffe000a18d050",
+      "destructor": "0xfffffe000a18d088"
+    }
+  }
+}

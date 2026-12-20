@@ -1,0 +1,353 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9207,6 +9207,341 @@
+ 	vnode_put(vp);
+ }
+ 
++
++/*
++ * XUANYUAN: replay the OS volume's /private/var template into the freshly mounted RAM Data volume.
++ * A restore leaves that baseline on the Data volume; with a blank RAM Data all of /private/var is
++ * missing, which keeps launchd and SpringBoard from finishing. The template is the directory the
++ * Data mount covers (data_mount->mnt_vnodecovered). staged_system_apps is skipped because its
++ * replay is a separate, much larger step (and does not fit in the 512 MiB RAM disk). Budgets keep
++ * the copy bounded: 8192 nodes, 64 MiB of file data, 2 MiB per file, depth 12.
++ */
++volatile int xuanyuan_template_stage = 0;
++volatile int xuanyuan_template_dirs = 0;
++volatile int xuanyuan_template_files = 0;
++volatile int xuanyuan_template_skipped = 0;
++volatile int xuanyuan_template_failed = 0;
++volatile int xuanyuan_template_error = 0;
++volatile int xuanyuan_template_mib = 0;
++static uint64_t xuanyuan_template_bytes;
++
++#define XYT_MAX_BYTES   (64ull * 1024ull * 1024ull)
++#define XYT_MAX_FILE    (2ull * 1024ull * 1024ull)
++#define XYT_MAX_NODES   8192u
++#define XYT_MAX_DEPTH   12u
++#define XYT_POOL        (2u * 1024u * 1024u)
++#define XYT_DIRS        16384u
++
++struct xyt_pending {
++	char *pool;
++	uint32_t *at;
++	uint32_t used, count;
++};
++
++static int
++xyt_skip_name(const char *name)
++{
++	static const char *const skip[] = { "staged_system_apps", "ngpu", "preboot" };
++	for (unsigned i = 0; i < sizeof(skip) / sizeof(skip[0]); ++i) {
++		if (!strcmp(name, skip[i])) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static void
++xyt_fail(int error)
++{
++	xuanyuan_template_failed++;
++	xuanyuan_template_error = error;
++}
++
++static int
++xyt_mkdir(proc_t p, user_addr_t scratch, const char *path, mode_t mode, uid_t uid, gid_t gid)
++{
++	struct mkdir_args request = { .path = scratch + 0x800, .mode = mode };
++	int32_t result = 0;
++	int error = copyout(path, request.path, strlen(path) + 1);
++	if (!error) {
++		error = mkdir(p, &request, &result);
++	}
++	if (error && error != EEXIST) {
++		return error;
++	}
++	vnode_t vp = NULLVP;
++	error = vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_current());
++	if (!error) {
++		struct vnode_attr va;
++		VATTR_INIT(&va);
++		VATTR_SET(&va, va_uid, uid);
++		VATTR_SET(&va, va_gid, gid);
++		VATTR_SET(&va, va_mode, mode);
++		error = vnode_setattr(vp, &va, vfs_context_current());
++		vnode_put(vp);
++	}
++	return error;
++}
++
++static int
++xyt_unlink(proc_t p, user_addr_t scratch, const char *path)
++{
++	struct unlink_args request = { .path = scratch + 0x800 };
++	int error = copyout(path, request.path, strlen(path) + 1);
++	if (!error) {
++		error = unlink(p, &request, NULL);
++	}
++	return error;
++}
++
++static int
++xyt_copy_file(proc_t p, user_addr_t scratch, vnode_t source, const char *path, mode_t mode,
++    uid_t uid, gid_t gid, uint8_t *buffer, uint32_t chunk, vfs_context_t ctx)
++{
++	int error = VNOP_OPEN(source, FREAD, ctx);
++	vnode_t vp = NULLVP;
++	if (error) {
++		return error;
++	}
++	error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, mode, 0, &vp, ctx);
++	for (off_t at = 0; !error;) {
++		int resid = 0;
++		error = vn_rdwr(UIO_READ, source, (caddr_t)buffer, (int)chunk, at, UIO_SYSSPACE, IO_NOAUTH,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		int length = (int)chunk - resid;
++		if (error || !length) {
++			break;
++		}
++		if (xuanyuan_template_bytes + (uint64_t)length > XYT_MAX_BYTES) {
++			error = ENOSPC;
++			xuanyuan_template_skipped++;
++			break;
++		}
++		error = vn_rdwr(UIO_WRITE, vp, (caddr_t)buffer, length, at, UIO_SYSSPACE, IO_NOAUTH | IO_UNIT,
++		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++		if (!error && resid) {
++			error = EIO;
++		}
++		at += length;
++		xuanyuan_template_bytes += (uint64_t)length;
++		xuanyuan_template_mib = (int)(xuanyuan_template_bytes >> 20);
++	}
++	if (vp) {
++		if (!error) {
++			struct vnode_attr va;
++			VATTR_INIT(&va);
++			VATTR_SET(&va, va_mode, mode);
++			VATTR_SET(&va, va_uid, uid);
++			VATTR_SET(&va, va_gid, gid);
++			error = vnode_setattr(vp, &va, ctx);
++		}
++		if (!error) {
++			error = VNOP_FSYNC(vp, MNT_WAIT, ctx);
++		}
++		int close_error = vnode_close(vp, FWRITE, ctx);
++		if (error == ENOSPC) {
++			(void)xyt_unlink(p, scratch, path);
++		}
++		if (!error) {
++			error = close_error;
++		}
++	}
++	VNOP_CLOSE(source, FREAD, ctx);
++	return error;
++}
++
++static void
++xyt_copy_dir(proc_t p, user_addr_t scratch, vnode_t dir, char *path, size_t path_size, size_t rel,
++    struct xyt_pending *pending, uint8_t *entries, uint32_t entries_size, uint8_t *buffer,
++    uint32_t chunk, vfs_context_t ctx)
++{
++	size_t base = strlen(path);
++	int error = VNOP_OPEN(dir, FREAD, ctx);
++	if (error) {
++		xyt_fail(error);
++		return;
++	}
++	off_t offset = 0;
++	for (int eof = 0; !error && !eof;) {
++		uio_t uio = uio_create(1, offset, UIO_SYSSPACE, UIO_READ);
++		if (!uio) {
++			error = ENOMEM;
++			break;
++		}
++		uio_addiov(uio, CAST_USER_ADDR_T(entries), entries_size);
++		int count = 0;
++		error = vnode_readdir64(dir, uio, VNODE_READDIR_EXTENDED, &eof, &count, ctx);
++		uint32_t filled = entries_size - (uint32_t)uio_resid(uio);
++		offset = uio_offset(uio);
++		uio_free(uio);
++		if (error || !filled) {
++			break;
++		}
++		for (uint32_t at = 0; at + offsetof(struct direntry, d_name) < filled;) {
++			struct direntry *entry = (struct direntry *)(entries + at);
++			if (!entry->d_reclen || at + entry->d_reclen > filled) {
++				error = EINVAL;
++				break;
++			}
++			at += entry->d_reclen;
++			const char *name = entry->d_name;
++			if (!entry->d_ino || !strcmp(name, ".") || !strcmp(name, "..")) {
++				continue;
++			}
++			if (xyt_skip_name(name)) {
++				xuanyuan_template_skipped++;
++				continue;
++			}
++			if (base + 1 + strlen(name) >= path_size) {
++				xyt_fail(ENAMETOOLONG);
++				continue;
++			}
++			if (xuanyuan_template_dirs + xuanyuan_template_files >= XYT_MAX_NODES || pending->count >= XYT_DIRS) {
++				xuanyuan_template_skipped++;
++				continue;
++			}
++			path[base] = '/';
++			strlcpy(path + base + 1, name, path_size - base - 1);
++			vnode_t child = NULLVP;
++			int child_error = vnode_lookupat(name, VNODE_LOOKUP_NOFOLLOW | VNODE_LOOKUP_NOCROSSMOUNT,
++			    &child, ctx, dir);
++			if (!child_error) {
++				struct vnode_attr va;
++				VATTR_INIT(&va);
++				VATTR_WANTED(&va, va_mode);
++				VATTR_WANTED(&va, va_uid);
++				VATTR_WANTED(&va, va_gid);
++				VATTR_WANTED(&va, va_data_size);
++				child_error = vnode_getattr(child, &va, ctx);
++				mode_t mode = VATTR_IS_SUPPORTED(&va, va_mode) ? (mode_t)(va.va_mode & 07777) : 0644;
++				uid_t uid = VATTR_IS_SUPPORTED(&va, va_uid) ? (uid_t)va.va_uid : 0;
++				gid_t gid = VATTR_IS_SUPPORTED(&va, va_gid) ? (gid_t)va.va_gid : 0;
++				if (child_error) {
++					xyt_fail(child_error);
++				} else if (vnode_vtype(child) == VDIR) {
++					child_error = xyt_mkdir(p, scratch, path, mode, uid, gid);
++					size_t length = strlen(path + rel) + 1;
++					if (!child_error) {
++						xuanyuan_template_dirs++;
++						if (pending->used + length <= XYT_POOL) {
++							memcpy(pending->pool + pending->used, path + rel, length);
++							pending->at[pending->count++] = pending->used;
++							pending->used += (uint32_t)length;
++						} else {
++							xuanyuan_template_skipped++;
++						}
++					}
++				} else if (vnode_vtype(child) == VREG) {
++					if (VATTR_IS_SUPPORTED(&va, va_data_size) && (uint64_t)va.va_data_size > XYT_MAX_FILE) {
++						xuanyuan_template_skipped++;
++					} else {
++						child_error = xyt_copy_file(p, scratch, child, path, mode, uid, gid,
++						    buffer, chunk, ctx);
++					}
++					if (!child_error) {
++						xuanyuan_template_files++;
++					}
++				} else {
++					xuanyuan_template_skipped++;
++				}
++				if (child_error) {
++					xyt_fail(child_error);
++				}
++				vnode_put(child);
++			} else {
++				xyt_fail(child_error);
++			}
++			path[base] = '\0';
++		}
++	}
++	if (error) {
++		xyt_fail(error);
++	}
++	VNOP_CLOSE(dir, FREAD, ctx);
++}
++
++static void
++xuanyuan_data_template_prepare(proc_t p, user_addr_t scratch, mount_t data_mount)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("xuanyuan-seed-data", &enabled, sizeof(enabled)) || enabled < 3) {
++		return;
++	}
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t covered = data_mount->mnt_vnodecovered;
++	if (!covered) {
++		xuanyuan_template_stage = -1;
++		return;
++	}
++	if (vnode_getwithref(covered)) {
++		xuanyuan_template_stage = -2;
++		return;
++	}
++	if (vnode_vtype(covered) != VDIR) {
++		vnode_put(covered);
++		xuanyuan_template_stage = -3;
++		return;
++	}
++	const uint32_t chunk = 1024 * 1024;
++	uint8_t *buffer = kalloc_data(chunk, Z_WAITOK);
++	uint8_t *entries = kalloc_data(8192, Z_WAITOK);
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	struct xyt_pending pending = {
++		.pool = kalloc_data(XYT_POOL, Z_WAITOK),
++		.at = kalloc_data(XYT_DIRS * sizeof(uint32_t), Z_WAITOK),
++	};
++	if (buffer && entries && path && pending.pool && pending.at) {
++		strlcpy(path, "/private/var", MAXPATHLEN);
++		const size_t root = strlen(path) + 1;
++		xyt_copy_dir(p, scratch, covered, path, MAXPATHLEN, root, &pending, entries, 8192,
++		    buffer, chunk, ctx);
++		while (pending.count) {
++			const char *rel = pending.pool + pending.at[--pending.count];
++			vnode_t dir = NULLVP;
++			if (strlen(path) + 1 + strlen(rel) >= MAXPATHLEN) {
++				xyt_fail(ENAMETOOLONG);
++				continue;
++			}
++			path[strlen(path)] = '/';
++			strlcpy(path + strlen(path), rel, MAXPATHLEN - strlen(path));
++			int error = vnode_lookupat(rel, VNODE_LOOKUP_NOFOLLOW | VNODE_LOOKUP_NOCROSSMOUNT,
++			    &dir, ctx, covered);
++			if (!error) {
++				xyt_copy_dir(p, scratch, dir, path, MAXPATHLEN, root, &pending, entries, 8192,
++				    buffer, chunk, ctx);
++				vnode_put(dir);
++			} else {
++				xyt_fail(error);
++			}
++			path[strlen(path)] = '\0';
++			/* restore the "/private/var" root prefix */
++			strlcpy(path, "/private/var", MAXPATHLEN);
++		}
++		xuanyuan_template_stage = 1;
++		kprintf("XUANYUAN DATA template dirs=%d files=%d mib=%d skipped=%d failed=%d error=%d\n",
++		    xuanyuan_template_dirs, xuanyuan_template_files, xuanyuan_template_mib,
++		    xuanyuan_template_skipped, xuanyuan_template_failed, xuanyuan_template_error);
++	} else {
++		xuanyuan_template_stage = -4;
++	}
++	if (buffer) {
++		kfree_data(buffer, chunk);
++	}
++	if (entries) {
++		kfree_data(entries, 8192);
++	}
++	if (path) {
++		kfree_data(path, MAXPATHLEN);
++	}
++	if (pending.pool) {
++		kfree_data(pending.pool, XYT_POOL);
++	}
++	if (pending.at) {
++		kfree_data(pending.at, XYT_DIRS * sizeof(uint32_t));
++	}
++	vnode_put(covered);
++}
++
+ static int
+ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -9268,6 +9603,7 @@
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
+ 	if (!error) xuanyuan_data_seed_prepare(p, scratch);
++	if (!error) xuanyuan_data_template_prepare(p, scratch, data_mount);
+ done:
+ 	if (data_root) vnode_put(data_root);
+ 	native_owner_data_status = error;

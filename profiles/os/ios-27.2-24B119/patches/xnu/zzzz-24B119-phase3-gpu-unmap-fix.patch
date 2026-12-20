@@ -1,0 +1,238 @@
+--- a/iokit/Kernel/IOMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOMemoryDescriptor.cpp
+@@ -6349,6 +6349,48 @@
+ 	}
+ }
+ 
++struct XuanyuanMDHelper : public IOMemoryDescriptor {
++	static IOMemoryMap *
++	findMapped(IOMemoryDescriptor *md)
++	{
++		__block IOMemoryMap *found = NULL;
++		XuanyuanMDHelper *self = static_cast<XuanyuanMDHelper *>(md);
++		if (self->_mappings) {
++			self->_mappings->iterateObjects(^(OSObject *object) {
++				IOMemoryMap *m = OSDynamicCast(IOMemoryMap, object);
++				if (m && m->getAddress() != 0 && m->taggedTryRetain(NULL)) {
++					found = m;
++					return true;
++				}
++				return false;
++			});
++		}
++		return found;
++	}
++};
++
++extern "C" uint32_t xuanyuan_md_unmap_all(IOMemoryDescriptor *md);
++extern "C" uint32_t
++xuanyuan_md_unmap_all(IOMemoryDescriptor *md)
++{
++	if (!md) {
++		return 0;
++	}
++	uint32_t unmapped = 0;
++	for (;;) {
++		LOCK;
++		IOMemoryMap *target = XuanyuanMDHelper::findMapped(md);
++		UNLOCK;
++		if (!target) {
++			break;
++		}
++		target->unmap();
++		target->release();
++		unmapped++;
++	}
++	return unmapped;
++}
++
+ void
+ IOMemoryDescriptor::setMapperOptions( uint16_t options)
+ {
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4875,6 +4875,43 @@
+ 
+ 	return err;
+ }
++typedef void (*xuanyuan_iouc_map_hook_t)(IOUserClient *client, uint32_t memory_type, int phase, IOMemoryMap *map);
++extern "C" xuanyuan_iouc_map_hook_t g_xuanyuan_iouc_map_hook;
++xuanyuan_iouc_map_hook_t g_xuanyuan_iouc_map_hook = NULL;
++
++extern "C" uint32_t xuanyuan_iouc_unmap_all(IOUserClient *client);
++extern "C" uint32_t
++xuanyuan_iouc_unmap_all(IOUserClient *client)
++{
++	if (!client) {
++		return 0;
++	}
++	uint32_t unmapped = 0;
++	for (;;) {
++		IOMemoryMap *map = NULL;
++		IOLockLock(gIOObjectPortLock);
++		if (client->mappings) {
++			OSCollectionIterator *iter = OSCollectionIterator::withCollection(client->mappings);
++			if (iter) {
++				while ((map = OSDynamicCast(IOMemoryMap, iter->getNextObject()))) {
++					map->retain();
++					client->mappings->removeObject(map);
++					break;
++				}
++				iter->release();
++			}
++		}
++		IOLockUnlock(gIOObjectPortLock);
++		if (!map) {
++			break;
++		}
++		map->unmap();
++		map->release();
++		unmapped++;
++	}
++	return unmapped;
++}
++
+ /* Routine io_connect_map_memory_into_task */
+ kern_return_t
+ is_io_connect_map_memory_into_task
+@@ -4900,6 +4937,10 @@
+ 	IOStatisticsClientCall();
+ 
+ 	client->ipcEnter(client->defaultLocking ? kIPCLockWrite : kIPCLockNone);
++	xuanyuan_iouc_map_hook_t map_hook = __atomic_load_n(&g_xuanyuan_iouc_map_hook, __ATOMIC_ACQUIRE);
++	if (map_hook) {
++		map_hook(client, memory_type, 1, NULL);
++	}
+ 	map = client->mapClientMemory64( memory_type, into_task, flags, *address );
+ 
+ 	if (map) {
+@@ -4915,6 +4956,9 @@
+ 			mach_port_name_t name __unused =
+ 			    IOMachPort::makeSendRightForTask(
+ 				into_task, map, IKOT_IOKIT_OBJECT );
++			if (map_hook) {
++				map_hook(client, memory_type, 2, map);
++			}
+ 			map->release();
+ 		} else {
+ 			// keep it with the user client
+@@ -4926,10 +4970,16 @@
+ 				client->mappings->setObject( map);
+ 			}
+ 			IOLockUnlock( gIOObjectPortLock);
++			if (map_hook) {
++				map_hook(client, memory_type, 2, map);
++			}
+ 			map->release();
+ 		}
+ 		err = kIOReturnSuccess;
+ 	} else {
++		if (map_hook) {
++			map_hook(client, memory_type, 2, NULL);
++		}
+ 		err = kIOReturnBadArgument;
+ 	}
+ 
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -5036,6 +5036,10 @@
+ 		const pmap_t pmap = ptdp->pmap;
+ 		const vm_map_address_t va = ptd_get_va(ptdp, pte_p);
+ 
++		if ((options & 0x01000000U) && (pmap == kernel_pmap)) {
++			goto protect_skip_pve_pass1;
++		}
++
+ 		if (__improbable((pmap == NULL) || (atop(pte_to_pa(*pte_p)) != ppnum))) {
+ #if MACH_ASSERT
+ 			if ((pmap != NULL) && (pve_p != PV_ENTRY_NULL) && (kern_feature_override(KF_PMAPV_OVRD) == FALSE)) {
+@@ -5284,6 +5288,15 @@
+ 		pt_desc_t * const ptdp = ptep_get_ptd(pte_p);
+ 		const pmap_t pmap = ptdp->pmap;
+ 		const vm_map_address_t va = ptd_get_va(ptdp, pte_p);
++
++		if ((options & 0x01000000U) && (pmap == kernel_pmap)) {
++			iommu_mapping_in_pve = true;
++			if (remove && (pve_p == PV_ENTRY_NULL)) {
++				new_pte_p = pte_p;
++				break;
++			}
++			goto protect_skip_pve_pass2;
++		}
+ 
+ 		if (remove) {
+ 			if (!compress && (pmap != kernel_pmap)) {
+@@ -15388,3 +15401,73 @@
+ 	return _pmap_pending_preemption_real();
+ }
+ #endif /* SCHED_HYGIENE_DEBUG && (DEBUG || DEVELOPMENT) */
++
++static bool
++xuanyuan_page_has_user_mapping(unsigned int pai)
++{
++	bool found = false;
++	pvh_lock(pai);
++	pv_entry_t **pvh = pai_to_pvh(pai);
++	if (pvh_test_type(pvh, PVH_TYPE_PTEP)) {
++		pt_entry_t *ptep = pvh_ptep(pvh);
++		if (ptep != PT_ENTRY_NULL
++#ifdef PVH_FLAG_IOMMU
++		    && !pvh_ptep_is_iommu(ptep)
++#endif
++		    ) {
++			const pt_desc_t *ptdp = ptep_get_ptd(ptep);
++			if (ptdp && ptdp->pmap && ptdp->pmap != kernel_pmap) {
++				found = true;
++			}
++		}
++	} else if (pvh_test_type(pvh, PVH_TYPE_PVEP)) {
++		pv_entry_t *pvep = pvh_pve_list(pvh);
++		while (pvep != PV_ENTRY_NULL && !found) {
++			for (int idx = 0; idx < PTE_PER_PVE; idx++) {
++				pt_entry_t *ptep = pve_get_ptep(pvep, idx);
++				if (ptep != PT_ENTRY_NULL
++#ifdef PVH_FLAG_IOMMU
++				    && !pvh_ptep_is_iommu(ptep)
++#endif
++				    ) {
++					const pt_desc_t *ptdp = ptep_get_ptd(ptep);
++					if (ptdp && ptdp->pmap && ptdp->pmap != kernel_pmap) {
++						found = true;
++						break;
++					}
++				}
++			}
++			pvep = pve_next(pvep);
++		}
++	}
++	pvh_unlock(pai);
++	return found;
++}
++
++extern uint32_t xuanyuan_verify_and_disconnect_phys(uint64_t phys_addr, size_t bytes, bool user_only);
++uint32_t
++xuanyuan_verify_and_disconnect_phys(uint64_t phys_addr, size_t bytes, bool user_only)
++{
++	uint32_t dangling = 0;
++	uint64_t end = phys_addr + (uint64_t)bytes;
++	uint64_t cur = phys_addr & ~(uint64_t)(PAGE_SIZE - 1);
++	for (; cur < end; cur += PAGE_SIZE) {
++		if (!pa_valid((pmap_paddr_t)cur)) {
++			continue;
++		}
++		ppnum_t pn = (ppnum_t)atop(cur);
++		if (pmap_verify_free(pn)) {
++			continue;
++		}
++		if (user_only) {
++			if (xuanyuan_page_has_user_mapping(pa_index((pmap_paddr_t)cur))) {
++				pmap_page_protect_options(pn, 0, 0x01000000U, NULL);
++				dangling++;
++			}
++		} else {
++			pmap_disconnect(pn);
++			dangling++;
++		}
++	}
++	return dangling;
++}

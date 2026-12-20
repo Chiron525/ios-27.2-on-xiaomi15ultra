@@ -1,0 +1,103 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -3298,6 +3298,35 @@
+ }
+ 
+ /* Routine io_connect_get_semaphore */
++/* ---- XUANYUAN display control-channel trace (bh-438) ----------------------
++ * kprintf reaches the persistent boot log's KMSG hook (vprintf); the pexpert header is included
++ * here because this block sits before the iokit function bodies.
++ */
++#include <pexpert/pexpert.h>
++
++static int xuanyuan_name_prefix(const char *name, const char *prefix);
++
++static void
++xuanyuan_iomfb_ctl(IOUserClient *client, const char *what)
++{
++	const OSMetaClass *meta;
++	const char *name;
++
++	if (client == NULL) {
++		return;
++	}
++	meta = client->getMetaClass();
++	name = meta ? meta->getClassName() : NULL;
++	if (name == NULL) {
++		return;
++	}
++	if (!xuanyuan_name_prefix(name, "IOMobileFramebuffer") &&
++	    !xuanyuan_name_prefix(name, "NativeGOP")) {
++		return;
++	}
++	kprintf("XGPU CTL pid=%d %s %s\n", proc_selfpid(), name, what);
++}
++
+ kern_return_t
+ is_io_connect_get_notification_semaphore(
+ 	io_connect_t connection,
+@@ -3306,6 +3335,7 @@
+ {
+ 	IOReturn ret;
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "sem");
+ 
+ 	IOStatisticsClientCall();
+ 	client->ipcEnter(kIPCLockWrite);
+@@ -4668,6 +4698,7 @@
+ {
+ 	kern_return_t ret;
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "notifyport");
+ 
+ 	IOStatisticsClientCall();
+ 
+@@ -4689,6 +4720,7 @@
+ {
+ 	kern_return_t ret;
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "notifyport64");
+ 
+ 	IOStatisticsClientCall();
+ 
+@@ -4722,6 +4754,7 @@
+ 	IOMemoryDescriptor * memory = NULL;
+ 
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "sharedmem");
+ 
+ 	if (!into_task) {
+ 		return kIOReturnBadArgument;
+@@ -4808,6 +4841,7 @@
+ 	IOMemoryMap *       map;
+ 
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "mapinto");
+ 
+ 	if (!into_task) {
+ 		return kIOReturnBadArgument;
+@@ -4996,6 +5030,7 @@
+ 	io_object_t connect_to)
+ {
+ 	CHECK( IOUserClient, connection, client );
++	xuanyuan_iomfb_ctl(client, "addclient");
+ 	CHECK( IOUserClient, connect_to, to );
+ 
+ 	IOReturn ret;
+@@ -5070,8 +5105,13 @@
+ 		io = (unsigned)(args->structureOutputDescriptor
+ 		    ? args->structureOutputDescriptor->getLength() : args->structureOutputSize);
+ 	}
+-	kprintf("XGPU SEL pid=%d %s %u 0x%x si=%u ii=%u so=%u io=%u\n", proc_selfpid(), name,
+-	    (unsigned)selector, (unsigned)result, si, ii, so, io);
++	kprintf("XGPU SEL pid=%d %s %u 0x%x si=%u ii=%u so=%u io=%u svc=%p out=%llx,%llx,%llx,%llx\n",
++	    proc_selfpid(), name, (unsigned)selector, (unsigned)result, si, ii, so, io,
++	    client->getService(),
++	    (unsigned long long)(so > 0 && args->scalarOutput ? args->scalarOutput[0] : 0),
++	    (unsigned long long)(so > 1 && args->scalarOutput ? args->scalarOutput[1] : 0),
++	    (unsigned long long)(so > 2 && args->scalarOutput ? args->scalarOutput[2] : 0),
++	    (unsigned long long)(so > 3 && args->scalarOutput ? args->scalarOutput[3] : 0));
+ }
+ 
+ kern_return_t

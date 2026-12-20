@@ -1,0 +1,164 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -94,6 +94,9 @@
+ #include <sys/malloc.h>
+ #include <sys/namei.h>
+ #include <sys/mount_internal.h>
++#include <sys/vnode.h>
++#include <sys/fcntl.h>
++#include <sys/uio.h>
+ #include <sys/vnode_internal.h>
+ #include <sys/file_internal.h>
+ #include <sys/stat.h>
+@@ -8769,6 +8772,131 @@
+ 	return error;
+ }
+ 
++/*
++ * XUANYUAN: write the Setup-skipping preference plists on the RAM Data volume before launchd
++ * starts (the v103 approach that reached the lock screen). Files are created 0600 owned by
++ * 501:501; an existing file (OS template) is left untouched. xuanyuan-seed-data=2 only.
++ */
++static int
++xuanyuan_seed_file(proc_t p, const char *path, const char *text, mode_t mode,
++    uid_t uid, gid_t gid)
++{
++	vfs_context_t ctx = vfs_context_current();
++	vnode_t file = NULLVP;
++	struct vnode_attr va;
++	int residual = 0;
++	int error;
++
++	error = vnode_open(path, FREAD | FWRITE | O_CREAT | O_EXCL | O_NOFOLLOW, mode,
++	    VNODE_LOOKUP_NOFOLLOW, &file, ctx);
++	if (error == EEXIST) {
++		return 0;
++	}
++	if (error) {
++		return error;
++	}
++	error = vn_rdwr(UIO_WRITE, file, (char *)text, (int)strlen(text), 0, UIO_SYSSPACE,
++	    0, vfs_context_ucred(ctx), &residual, p);
++	if (!error && residual) {
++		error = EIO;
++	}
++	if (!error) {
++		VATTR_INIT(&va);
++		VATTR_SET(&va, va_uid, uid);
++		VATTR_SET(&va, va_gid, gid);
++		VATTR_SET(&va, va_mode, mode);
++		error = vnode_setattr(file, &va, ctx);
++	}
++	vnode_close(file, 0, ctx);
++	return error;
++}
++
++static void
++xuanyuan_seed_setup_prefs(proc_t p)
++{
++	static const char purplebuddy[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	    "<plist version=\"1.0\">\n"
++	    "<dict>\n"
++	    "<key>SetupDone</key><true/>\n"
++	    "<key>SetupFinishedAllSteps</key><true/>\n"
++	    "<key>SetupVersion</key><integer>11</integer>\n"
++	    "<key>daemonizeNeedsToRun</key><false/>\n"
++	    "</dict>\n"
++	    "</plist>\n";
++	static const char notbackedup[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	    "<plist version=\"1.0\">\n"
++	    "<dict>\n"
++	    "<key>BuddyDiagnosticsSetupDone</key><false/>\n"
++	    "<key>BuddyHSA2SetupDone</key><false/>\n"
++	    "<key>BuddyKeychainSyncSetupDone</key><false/>\n"
++	    "<key>BuddyMesaSetupDone</key><false/>\n"
++	    "<key>BuddyPaymentSetupDone</key><false/>\n"
++	    "<key>BuddyStandardSetupDone</key><false/>\n"
++	    "<key>BuddySilentICDPSetupDone</key><false/>\n"
++	    "<key>MiniBuddyPrivacySetupDone</key><false/>\n"
++	    "</dict>\n"
++	    "</plist>\n";
++	static const char springboard[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	    "<plist version=\"1.0\">\n"
++	    "<dict>\n"
++	    "<key>BKNoWatchdogs</key><true/>\n"
++	    "<key>MCForceShowCloudConfigurationUI</key><false/>\n"
++	    "<key>SBDisableAutoDim</key><true/>\n"
++	    "<key>SBDontDimOrLockOnAC</key><true/>\n"
++	    "<key>SBDisableIdleSleep</key><true/>\n"
++	    "<key>FBLaunchWatchdogExceptions</key><dict>\n"
++	    "<key>com.apple.purplebuddy</key><integer>100</integer>\n"
++	    "</dict></dict>\n"
++	    "</plist>\n";
++	static const char managed[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	    "<plist version=\"1.0\">\n"
++	    "<dict>\n"
++	    "<key>LockdownActivationIndicatesCloudConfigurationAvailable</key><false/>\n"
++	    "</dict>\n"
++	    "</plist>\n";
++	static const char migration[] =
++	    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
++	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
++	    "<plist version=\"1.0\">\n"
++	    "<dict>\n"
++	    "<key>LastSystemVersion</key><string>24A446</string>\n"
++	    "<key>DMUserDataDisposition</key><dict>\n"
++	    "<key>SyntheticDidUpgrade</key><false/>\n"
++	    "<key>buildVersion</key><string>24A446</string>\n"
++	    "</dict></dict>\n"
++	    "</plist>\n";
++	static const struct {
++		const char *path;
++		const char *text;
++		mode_t mode;
++	} files[] = {
++		{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.plist", purplebuddy, 0600 },
++		{ "/private/var/mobile/Library/Preferences/com.apple.purplebuddy.notbackedup.plist", notbackedup, 0600 },
++		{ "/private/var/mobile/Library/Preferences/com.apple.springboard.plist", springboard, 0600 },
++		{ "/private/var/mobile/Library/Preferences/com.apple.managedconfiguration.notbackedup.plist", managed, 0600 },
++		{ "/private/var/mobile/Library/Preferences/com.apple.migration.plist", migration, 0600 },
++	};
++	int failures = 0;
++	unsigned i;
++
++	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
++		int error = xuanyuan_seed_file(p, files[i].path, files[i].text, files[i].mode, 501, 501);
++		if (error) {
++			failures++;
++			printf("XUANYUAN DATA seed write %s error=%d\n", files[i].path, error);
++		}
++	}
++	printf("XUANYUAN DATA setup prefs failures=%d\n", failures);
++}
++
+ static void
+ xuanyuan_data_seed_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -8805,7 +8933,7 @@
+ 	int failures = 0;
+ 
+ 	if (!PE_parse_boot_argn("xuanyuan-seed-data", &enabled, sizeof(enabled)) ||
+-	    enabled != 1) {
++	    enabled == 0) {
+ 		return;
+ 	}
+ 	for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+@@ -8818,6 +8946,9 @@
+ 		}
+ 	}
+ 	printf("XUANYUAN DATA seed done failures=%d\n", failures);
++	if (enabled >= 2) {
++		xuanyuan_seed_setup_prefs(p);
++	}
+ }
+ 
+ /* Reads to the end of the source rather than trusting a size: most of these files are compressed on the OS volume. */

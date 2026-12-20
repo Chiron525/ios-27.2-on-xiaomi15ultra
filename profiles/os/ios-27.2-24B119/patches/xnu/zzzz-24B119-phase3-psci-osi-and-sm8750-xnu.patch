@@ -1,0 +1,203 @@
+--- a/osfmk/arm/preemption_disable.c
++++ b/osfmk/arm/preemption_disable.c
+@@ -234,7 +234,7 @@
+ uint64_t _Atomic PERCPU_DATA_HACK_78750602(preemption_disable_max_mt);
+ 
+ #if XNU_PLATFORM_iPhoneOS
+-#define DEFAULT_PREEMPTION_TIMEOUT 120000 /* 5ms */
++#define DEFAULT_PREEMPTION_TIMEOUT 1920000 /* 100ms @ 19.2 MHz for SM8750 low-power idle pmap teardown */
+ #define DEFAULT_PREEMPTION_MODE SCHED_HYGIENE_MODE_PANIC
+ #elif XNU_PLATFORM_XROS
+ #define DEFAULT_PREEMPTION_TIMEOUT 24000  /* 1ms */
+@@ -367,7 +367,10 @@
+ 	}
+ 
+ 	const uint64_t gross_duration = kern_timeout_gross_duration(&to);
+-	const uint64_t threshold = os_atomic_load(&sched_preemption_disable_threshold_mt, relaxed);
++	uint64_t threshold = os_atomic_load(&sched_preemption_disable_threshold_mt, relaxed);
++	if (threshold > 0 && threshold < 1920000ULL) {
++		threshold = 1920000ULL;
++	}
+ 	if (__improbable(threshold > 0 && gross_duration >= threshold)) {
+ 		/*
+ 		 * Double check that the time spent not handling interrupts is over the threshold.
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -101,6 +101,32 @@
+ #endif
+ /* The SM8750 ArmCpu driver installs this once a wake source is ready. */
+ void (*arm64_platform_sleep_hook)(boolean_t boot_cpu);
++
++volatile uint32_t xy_psci_ret_enable = 0;
++volatile uint64_t xy_psci_ret_inhibit_until = 0;
++static uint64_t xy_psci_last_wake[8];
++volatile uint64_t xy_psci_ret_hits[8] = {0};
++volatile uint32_t xy_psci_ret_errs = 0;
++volatile uint32_t xy_psci_deep_enable = 0u;
++volatile uint32_t xy_psci_idle_mask = 0u;
++volatile uint64_t xy_psci_cl5_hits = 0;
++volatile uint64_t xy_psci_ss3_hits = 0;
++volatile uint64_t xy_psci_deep_denied = 0;
++
++static inline int64_t
++xy_psci_cpu_suspend_ret(uint64_t state)
++{
++	register uint64_t x0 __asm__("x0") = 0xc4000001ULL;
++	register uint64_t x1 __asm__("x1") = state;
++	register uint64_t x2 __asm__("x2") = 0ULL;
++	register uint64_t x3 __asm__("x3") = 0ULL;
++	__asm__ volatile ("smc #0"
++	    : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3)
++	    :
++	    : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
++	      "x12", "x13", "x14", "x15", "x16", "x17", "memory");
++	return (int64_t)x0;
++}
+ extern void arm64_force_wfi_clock_gate(void);
+ #if defined(APPLETYPHOON)
+ // <rdar://problem/15827409>
+@@ -610,11 +636,67 @@
+ 		typhoon_prepare_for_wfi();
+ #endif
+ 		__builtin_arm_dsb(DSB_SY);
++		if (__atomic_load_n(&xy_psci_ret_enable, __ATOMIC_ACQUIRE) == 1u) {
++			const uint64_t now_mt = mach_absolute_time();
++			const uint64_t inhibit_mt = __atomic_load_n(&xy_psci_ret_inhibit_until, __ATOMIC_RELAXED);
++			const uint64_t pop_mt = cpu_data_ptr->rtcPop;
++			const unsigned cid_ret = (unsigned)cpu_data_ptr->cpu_number;
++			const uint64_t last_w = (cid_ret < 8u) ? xy_psci_last_wake[cid_ret] : 0ULL;
++			/* 3-tier Android A OSI PSCI retention (C4/CL5/SS3) with atomic last-man tracking and TEO anti-thrash. */
++			if (cid_ret < 8u && now_mt >= inhibit_mt && now_mt >= last_w + 19200ULL &&
++			    pop_mt > now_mt && (pop_mt - now_mt) >= 19200ULL) {
++				const uint64_t rem_mt = pop_mt - now_mt;
++				const uint64_t since_w = now_mt - last_w;
++				const uint32_t my_bit = 1u << cid_ret;
++				const uint32_t idle_now = __atomic_or_fetch(&xy_psci_idle_mask, my_bit, __ATOMIC_ACQ_REL);
++				const uint32_t cl_mask = (cid_ret < 6u) ? 0x3Fu : 0xC0u;
++				uint64_t psci_state = 0x00000004ULL;
++				if (__atomic_load_n(&xy_psci_deep_enable, __ATOMIC_ACQUIRE) == 1u) {
++					if ((idle_now & 0xFFu) == 0xFFu && rem_mt >= 345600ULL && since_w >= 288000ULL) {
++						psci_state = 0x0200c354ULL;
++					} else if ((idle_now & cl_mask) == cl_mask && rem_mt >= 230400ULL && since_w >= 192000ULL) {
++						psci_state = 0x01000054ULL;
++					}
++				}
++				int64_t psci_rc = xy_psci_cpu_suspend_ret(psci_state);
++				if (__improbable(psci_rc != 0 && psci_state != 0x00000004ULL)) {
++					if (psci_rc == -3) {
++						/* OSI PSCI_RET_DENIED: another core woke concurrently; retry C4 without disabling deep states. */
++						__atomic_fetch_add(&xy_psci_deep_denied, 1ULL, __ATOMIC_RELAXED);
++					} else {
++						__atomic_store_n(&xy_psci_deep_enable, 0u, __ATOMIC_RELEASE);
++					}
++					psci_state = 0x00000004ULL;
++					psci_rc = xy_psci_cpu_suspend_ret(psci_state);
++				}
++				__atomic_and_fetch(&xy_psci_idle_mask, ~my_bit, __ATOMIC_RELEASE);
++				if (__probable(psci_rc == 0)) {
++					xy_psci_last_wake[cid_ret] = mach_absolute_time();
++					__atomic_fetch_add(&xy_psci_ret_hits[cid_ret], 1ULL, __ATOMIC_RELAXED);
++					if (psci_state == 0x0200c354ULL) {
++						__atomic_fetch_add(&xy_psci_ss3_hits, 1ULL, __ATOMIC_RELAXED);
++					} else if (psci_state == 0x01000054ULL) {
++						__atomic_fetch_add(&xy_psci_cl5_hits, 1ULL, __ATOMIC_RELAXED);
++					}
++				} else {
++					__atomic_store_n(&xy_psci_ret_enable, 0u, __ATOMIC_RELEASE);
++					__atomic_fetch_add(&xy_psci_ret_errs, 1u, __ATOMIC_RELAXED);
++					__builtin_arm_wfi();
++				}
++			} else {
+ #if HAS_RETENTION_STATE
+-		arm64_retention_wfi();
++				arm64_retention_wfi();
+ #else
+-		__builtin_arm_wfi();
++				__builtin_arm_wfi();
+ #endif
++			}
++		} else {
++#if HAS_RETENTION_STATE
++			arm64_retention_wfi();
++#else
++			__builtin_arm_wfi();
++#endif
++		}
+ 
+ #if defined(APPLETYPHOON)
+ 		// <rdar://problem/15827409> CPU1 Stuck in WFIWT Because of MMU Prefetch
+--- a/osfmk/arm64/locore.s
++++ b/osfmk/arm64/locore.s
+@@ -1036,6 +1036,57 @@
+ Lxy_cssc_ldtr_insn:
+ 	ldtr	w1, [x3]
+ 
++	// Handle the common CNT encodings using the four registers already saved.
++Lxy_cssc_fast_cnt:
++	movz	w2, #0x5ac0, lsl #16
++	movk	w2, #0x1d08
++	cmp		w1, w2
++	b.ne	Lxy_cssc_chk_w9
++	mov		w0, w8
++	b		Lxy_cssc_fast_swar
++Lxy_cssc_chk_w9:
++	movk	w2, #0x1d29
++	cmp		w1, w2
++	b.ne	Lxy_cssc_chk_x10
++	mov		w0, w9
++	b		Lxy_cssc_fast_swar
++Lxy_cssc_chk_x10:
++	movz	w2, #0xdac0, lsl #16
++	movk	w2, #0x1d0a
++	cmp		w1, w2
++	b.ne	Lxy_cssc_slow_decode
++	mov		x0, x8
++Lxy_cssc_fast_swar:
++	lsr		x2, x0, #1
++	and		x2, x2, #0x5555555555555555
++	sub		x0, x0, x2
++	lsr		x2, x0, #2
++	and		x0, x0, #0x3333333333333333
++	and		x2, x2, #0x3333333333333333
++	add		x0, x0, x2
++	add		x0, x0, x0, lsr #4
++	and		x0, x0, #0x0f0f0f0f0f0f0f0f
++	mov		x2, #0x0101010101010101
++	mul		x0, x0, x2
++	lsr		x0, x0, #56
++	tbnz	w1, #31, Lxy_cssc_fast_wr_x10
++	tbnz	w1, #0, Lxy_cssc_fast_wr_w9
++	mov		w8, w0
++	b		Lxy_cssc_fast_eret
++Lxy_cssc_fast_wr_w9:
++	mov		w9, w0
++	b		Lxy_cssc_fast_eret
++Lxy_cssc_fast_wr_x10:
++	mov		x10, x0
++Lxy_cssc_fast_eret:
++	add		x3, x3, #4
++	msr		ELR_EL1, x3
++	ldp		x2, x3, [sp, #16]
++	ldp		x0, x1, [sp, #0]
++	add		sp, sp, #288
++	eret
++
++Lxy_cssc_slow_decode:
+ 	// Leave the masked opcode in w0 and the original instruction in w1.
+ 	and		w0, w1, #0x7ff00000
+ 	movz	w2, #0x11c0, lsl #16
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -111,10 +111,10 @@
+ static uint8_t cluster_initialized = 0;
+ #endif
+ 
+-MACHINE_TIMEOUT_DEV_WRITEABLE(LockTimeOut, "lock", 6e6 /* 0.25s */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
++MACHINE_TIMEOUT_DEV_WRITEABLE(LockTimeOut, "lock", 24e6 /* 1.25s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
+ machine_timeout_t LockTimeOutUsec; // computed in ml_init_lock_timeout
+ 
+-MACHINE_TIMEOUT_DEV_WRITEABLE(TLockTimeOut, "ticket-lock", 3e6 /* 0.125s */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
++MACHINE_TIMEOUT_DEV_WRITEABLE(TLockTimeOut, "ticket-lock", 12e6 /* 0.625s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
+ 
+ TUNABLE_DEV_WRITEABLE(uint64_t, MutexSpin, "mutex-spin", 240 /* 10us */);
+ 

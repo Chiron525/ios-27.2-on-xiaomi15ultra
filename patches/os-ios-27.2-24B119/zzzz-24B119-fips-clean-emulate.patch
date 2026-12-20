@@ -1,0 +1,113 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1879,13 +1879,18 @@
+ 	}
+ 
+ 	if (panic_on_crash_disabled) {
+-
+-		{
+-			char xy_proc_name[64] = {0};
+-			proc_name(p->p_pid, xy_proc_name, sizeof(xy_proc_name));
++		char xy_proc_name[64] = {0};
++		proc_name(p->p_pid, xy_proc_name, sizeof(xy_proc_name));
++		if (strcmp(xy_proc_name, "cc_fips_test") == 0) {
++			extern uint32_t xy_t8160_patch_enabled;
++			kprintf("XGPU FIPS_EXIT pid=%d rv=%d\n", p->p_pid, rv);
++			if (rv == 0) {
++				os_atomic_store(&xy_t8160_patch_enabled, 1u, release);
++				kprintf("XGPU T8160PATCH enabled after cc_fips_test exit=0\n");
++			}
++		} else if (rv != 0) {
+ 			kprintf("XGPU CRASH pid=%d rv=%d name=%s\n", p->p_pid, rv, xy_proc_name);
+ 		}
+-		printf("panic-on-crash disabled via boot-arg\n");
+ 		return false;
+ 	}
+ 
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -761,6 +761,70 @@
+ 	}
+ }
+ 
++uint32_t xy_t8160_patch_enabled = 0;
++static uint64_t xy_t8160_pauth_emu_hits = 0;
++
++static bool
++xy_t8160_emulate_pauth_lr_user(arm_saved_state_t *state, uint32_t w)
++{
++	uint64_t lr = get_saved_state_lr(state);
++	uint64_t sp = get_saved_state_sp(state);
++	if (w == 0xdac1a7feu) {
++		asm volatile("pacib %0, %1" : "+r"(lr) : "r"(sp));
++		set_user_saved_state_lr(state, (register_t)lr);
++		xy_t8160_advance_pc(state, true);
++	} else if (w == 0xdac1a3feu) {
++		asm volatile("pacia %0, %1" : "+r"(lr) : "r"(sp));
++		set_user_saved_state_lr(state, (register_t)lr);
++		xy_t8160_advance_pc(state, true);
++	} else if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac19c1eu) {
++		uint64_t stripped = lr;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacib %0, %1" : "+r"(expected) : "r"(sp));
++		if (expected != lr) {
++			return false;
++		}
++		set_user_saved_state_lr(state, (register_t)stripped);
++		xy_t8160_advance_pc(state, true);
++	} else if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
++		uint64_t stripped = lr;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacia %0, %1" : "+r"(expected) : "r"(sp));
++		if (expected != lr) {
++			return false;
++		}
++		set_user_saved_state_lr(state, (register_t)stripped);
++		xy_t8160_advance_pc(state, true);
++	} else if ((w & 0xffe0001fu) == 0x5520001fu || (w & 0xfffffc1fu) == 0xd61f0c1eu) {
++		uint64_t stripped = lr;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacib %0, %1" : "+r"(expected) : "r"(sp));
++		if (expected != lr) {
++			return false;
++		}
++		set_user_saved_state_pc(state, (register_t)stripped);
++	} else if ((w & 0xffe0001fu) == 0x5500001fu || (w & 0xfffffc1fu) == 0xd61f081eu) {
++		uint64_t stripped = lr;
++		asm volatile("xpaci %0" : "+r"(stripped));
++		uint64_t expected = stripped;
++		asm volatile("pacia %0, %1" : "+r"(expected) : "r"(sp));
++		if (expected != lr) {
++			return false;
++		}
++		set_user_saved_state_pc(state, (register_t)stripped);
++	} else {
++		return false;
++	}
++	uint64_t hits = os_atomic_inc(&xy_t8160_pauth_emu_hits, relaxed);
++	if (hits == 1 || hits == 1024 || hits == 16384 || hits == 262144) {
++		printf("XGPU T8160 PAUTH_EMU hits=%llu\n", (unsigned long long)hits);
++	}
++	return true;
++}
++
+ static uint32_t
+ xy_t8160_rewrite_word(uint32_t w, bool *is_pauth)
+ {
+@@ -823,6 +887,13 @@
+ 	if (is_user) {
+ 		bool is_pauth = false;
+ 		uint32_t nw = xy_t8160_rewrite_word(instr, &is_pauth);
++		if (nw != 0u && os_atomic_load(&xy_t8160_patch_enabled, acquire) == 0u) {
++			if (is_pauth) {
++				return xy_t8160_emulate_pauth_lr_user(state, instr);
++			}
++			/* CPA before cc_fips_test finishes: fall through to register emulator below */
++			nw = 0u;
++		}
+ 		if (nw != 0u) {
+ 			extern uint64_t xy_t8160_pauth_rewrites, xy_t8160_cpa_rewrites;
+ 			uint64_t fpc = get_saved_state_pc(state);

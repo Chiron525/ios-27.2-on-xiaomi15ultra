@@ -1,0 +1,70 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -873,6 +873,9 @@
+ 	}
+ 	if ((w & 0xffe00000u) == 0x9b600000u) {
+ 		return w & ~0x00600000u; /* maddpt / msubpt -> madd / msub */
++	}
++	if ((w & 0xff000010u) == 0x54000010u) {
++		return w & ~0x10u; /* bc.cond -> b.cond (ARMv8.8 FEAT_HBC) */
+ 	}
+ 	return 0u;
+ }
+@@ -1035,7 +1038,57 @@
+ 		uint64_t c = xy_t8160_get_reg(state, ra, false);
+ 		res = ((instr & 0x00008000u) != 0) ? (c - a * b) : (c + a * b);
+ 		is_cpa = true;
++	} else if ((instr & 0xff000010u) == 0x54000010u) {
++		uint32_t cpsr = get_saved_state_cpsr(state);
++		bool n = (cpsr >> 31) & 1u;
++		bool z = (cpsr >> 30) & 1u;
++		bool c = (cpsr >> 29) & 1u;
++		bool v = (cpsr >> 28) & 1u;
++		uint32_t cond = instr & 0xfu;
++		bool taken = false;
++		switch (cond >> 1) {
++		case 0: taken = z; break;
++		case 1: taken = c; break;
++		case 2: taken = n; break;
++		case 3: taken = v; break;
++		case 4: taken = c && !z; break;
++		case 5: taken = (n == v); break;
++		case 6: taken = (n == v) && !z; break;
++		case 7: taken = true; break;
++		}
++		if ((cond & 1u) != 0u && cond != 0xfu) {
++			taken = !taken;
++		}
++		if (taken) {
++			int32_t imm19 = (int32_t)((instr >> 5) & 0x7ffffu);
++			if (imm19 & 0x40000) {
++				imm19 |= (int32_t)0xfff80000u;
++			}
++			uint64_t npc = get_saved_state_pc(state) + (uint64_t)((int64_t)imm19 << 2);
++			if (is_user) {
++				set_user_saved_state_pc(state, (register_t)npc);
++			} else {
++				set_saved_state_pc(state, (register_t)npc);
++			}
++		} else {
++			xy_t8160_advance_pc(state, is_user);
++		}
++		return true;
+ 	} else {
++		static uint64_t xy_undef_log_hits = 0;
++		uint64_t ucnt = os_atomic_inc(&xy_undef_log_hits, relaxed);
++		if (ucnt <= 16) {
++			extern int proc_selfpid(void);
++			uint32_t uwin[4] = {0, 0, 0, 0};
++			uint64_t upc = get_saved_state_pc(state);
++			if (is_user && upc >= 8) {
++				COPYIN(upc - 8, (char *)uwin, sizeof(uwin));
++			}
++			printf("XGPU UNDEF pid=%d user=%d pc=0x%llx lr=0x%llx sp=0x%llx instr=0x%08x w=%08x,%08x,%08x,%08x\n",
++			    is_user ? proc_selfpid() : 0, is_user ? 1 : 0, upc,
++			    get_saved_state_lr(state), get_saved_state_sp(state), instr,
++			    uwin[0], uwin[1], uwin[2], uwin[3]);
++		}
+ 		if (instr == 0xdac1a7feu || instr == 0xdac1a3feu ||
+ 		    (instr & 0xffc0001fu) == 0x5500001fu || (instr & 0xffc0001fu) == 0xf380001fu) {
+ 			uint64_t n = os_atomic_inc(&xy_pauth_lr_trap_hits, relaxed);

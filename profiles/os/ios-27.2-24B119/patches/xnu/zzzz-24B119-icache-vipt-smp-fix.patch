@@ -1,0 +1,62 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -972,7 +972,13 @@
+ 					uint32_t cur = __atomic_load_n((uint32_t *)kva, __ATOMIC_ACQUIRE);
+ 					if (cur == instr) {
+ 						__atomic_store_n((uint32_t *)kva, nw, __ATOMIC_RELEASE);
+-						InvalidatePoU_IcacheRegion(kva, sizeof(uint32_t));
++						asm volatile(
++						    "dc cvau, %0\n\t"
++						    "dsb ish\n\t"
++						    "ic ialluis\n\t"
++						    "dsb ish\n\t"
++						    "isb\n\t"
++						    :: "r"(kva) : "memory");
+ 						uint64_t pa_cnt = is_pauth
+ 						    ? os_atomic_inc(&xy_t8160_pauth_rewrites, relaxed)
+ 						    : os_atomic_load(&xy_t8160_pauth_rewrites, relaxed);
+@@ -986,12 +992,43 @@
+ 						}
+ 						return true;
+ 					} else if (cur == nw) {
+-						InvalidatePoU_IcacheRegion(kva, sizeof(uint32_t));
++						asm volatile(
++						    "dsb ish\n\t"
++						    "ic ialluis\n\t"
++						    "dsb ish\n\t"
++						    "isb\n\t"
++						    ::: "memory");
+ 						return true;
+ 					}
+ 				}
+ 			}
+ 			/* Raced with eviction/concurrent patch: retry same PC */
++			return true;
++		}
++		if (os_atomic_load(&xy_t8160_patch_enabled, acquire) != 0u &&
++		    (instr == 0xd503237fu || instr == 0xd503233fu ||
++		     instr == 0xd503215fu || instr == 0xd503211fu ||
++		     instr == 0xd50321dfu || instr == 0xd503219fu ||
++		     instr == 0xd50323ffu || instr == 0xd50323bfu ||
++		     instr == 0xd65f0fffu || instr == 0xd65f0bffu ||
++		     (instr & 0xffe0e000u) == 0x8b000000u ||
++		     ((instr & 0xffe0e000u) == 0x8b206000u && ((instr >> 10) & 7u) <= 4u) ||
++		     (instr & 0xffe0e000u) == 0xcb000000u ||
++		     ((instr & 0xffe0e000u) == 0xcb206000u && ((instr >> 10) & 7u) <= 4u) ||
++		     (instr & 0xffe00000u) == 0x9b000000u ||
++		     (instr & 0xff000010u) == 0x54000000u)) {
++			static uint64_t xy_t8160_smp_retry_hits = 0;
++			asm volatile(
++			    "dsb ish\n\t"
++			    "ic ialluis\n\t"
++			    "dsb ish\n\t"
++			    "isb\n\t"
++			    ::: "memory");
++			uint64_t rcnt = os_atomic_inc(&xy_t8160_smp_retry_hits, relaxed);
++			if (rcnt == 1 || rcnt == 64 || rcnt == 1024 || rcnt == 16384) {
++				printf("XGPU T8160PATCH smp_retry=%llu instr=0x%08x\n",
++				    (unsigned long long)rcnt, instr);
++			}
+ 			return true;
+ 		}
+ 	}

@@ -1,0 +1,47 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -216,6 +216,7 @@
+ };
+ 
+ static struct xy_sys_event xy_sys[XY_SYS_RING];
++static unsigned xy_short_startup_log;
+ static volatile uint32_t xy_sys_head;
+ static struct xy_ret_event xy_ret[XY_RET_RING];
+ static volatile uint32_t xy_ret_head;
+@@ -561,6 +562,12 @@
+ 	xy_blocks = blocks;
+ 	__atomic_store_n(&xy_enabled, 1u, __ATOMIC_RELEASE);
+ 
++	uint32_t short_startup_log = 0;
++	(void)PE_parse_boot_argn("xy-startup-log", &short_startup_log, sizeof(short_startup_log));
++	__atomic_store_n(&xy_short_startup_log, short_startup_log == 1u, __ATOMIC_RELEASE);
++	if (short_startup_log == 1u) {
++		kprintf("XGPU startup trace: launchd and restart syscalls only\n");
++	}
+ 	uint32_t watchdog_worker = 0;
+ 	(void)PE_parse_boot_argn("xy-wdt-worker", &watchdog_worker, sizeof(watchdog_worker));
+ 	for (round_no = 1; round_no <= XY_LOG_MAX_ROUNDS; round_no++) {
+@@ -661,8 +668,13 @@
+ 	user_addr_t path = 0;
+ 	size_t copied = 0;
+ 
+-	if (__atomic_exchange_n(&xy_started, 1u, __ATOMIC_ACQ_REL) == 0u) {
++	if (__atomic_load_n(&xy_started, __ATOMIC_ACQUIRE) == 0u &&
++	    __atomic_exchange_n(&xy_started, 1u, __ATOMIC_ACQ_REL) == 0u) {
+ 		xy_start();
++	}
++	/* Exit, exec and panic records use separate rings. Keep the reboot syscall here. */
++	if (pid != 1 && code != 55 && __atomic_load_n(&xy_short_startup_log, __ATOMIC_RELAXED)) {
++		return;
+ 	}
+ 	ring_index = __atomic_fetch_add(&xy_sys_head, 1u, __ATOMIC_RELAXED);
+ 	e = &xy_sys[ring_index % XY_SYS_RING];
+@@ -900,6 +912,8 @@
+ 	if (p->p_pid == 1) {
+ 		xy_p1_last_block = caller;
+ 		xy_p1_block_n++;
++	} else if (__atomic_load_n(&xy_short_startup_log, __ATOMIC_RELAXED)) {
++		return;
+ 	}
+ 	ring_index = __atomic_fetch_add(&xy_blk_head, 1u, __ATOMIC_RELAXED);
+ 	e = &xy_blk[ring_index % XY_BLK_RING];

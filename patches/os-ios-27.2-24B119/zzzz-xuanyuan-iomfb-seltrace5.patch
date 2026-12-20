@@ -1,0 +1,19 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -5146,6 +5146,15 @@
+ 		io = (unsigned)(args->structureOutputDescriptor
+ 		    ? args->structureOutputDescriptor->getLength() : args->structureOutputSize);
+ 	}
++	if (args && args->scalarInput && args->scalarInputCount > 0) {
++		const uint64_t *in = args->scalarInput;
++		kprintf("XGPU SELIN pid=%d sel=%u n=%u a=%llx,%llx,%llx,%llx\n",
++		    proc_selfpid(), (unsigned)selector, (unsigned)args->scalarInputCount,
++		    (unsigned long long)in[0],
++		    (unsigned long long)(args->scalarInputCount > 1 ? in[1] : 0),
++		    (unsigned long long)(args->scalarInputCount > 2 ? in[2] : 0),
++		    (unsigned long long)(args->scalarInputCount > 3 ? in[3] : 0));
++	}
+ 	kprintf("XGPU SEL pid=%d %s %u 0x%x si=%u ii=%u so=%u io=%u svc=%p out=%llx,%llx,%llx,%llx\n",
+ 	    proc_selfpid(), name, (unsigned)selector, (unsigned)result, si, ii, so, io,
+ 	    client->getService(),

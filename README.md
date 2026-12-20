@@ -51,29 +51,43 @@ ios-27.2-on-xiaomi15ultra/
 ├── local.toml.example               # 本机覆盖配置示例
 ├── configs/
 │   ├── xuanyuan_ipados27_defconfig  # XNU 内核配置
-│   └── unixnu.toml.example          # 启动参数模板（1021/1023 纯 ASCII）
+│   └── unixnu.toml.example          # 启动参数模板（1022/1023 纯 ASCII，含 xpool=2048、xy-ufs-cache=1536、DarwinBoot.efi）
+├── profiles/
+│   └── os/ios-27.2-24B119/          # iOS 27.2 (24B119) 完整专用系统配置（profile.toml、ipados.config、original-classes.json、完整 62 项 XNU 补丁系列）
+├── soc/
+│   └── sm8750/                      # SM8750 通用 SoC 支持包（soc.toml、sm8750.config、sm8750.dtsi、Sm8750Platform、sm8750-smp.patch）
+├── kits/
+│   └── XnuPrelink/fixtures/         # 24B119 Fileset 符号映射元数据（fileset-24B119-symbols.json）
 ├── dts/
 │   └── xuanyuan.dts                 # 小米 15 Ultra SM8750 设备树
 ├── package/
 │   ├── 24b119-adapters/             # 板级适配驱动（GNSS/基带/IPA/USB-C Gen2/触控/背光/电池/按键/GPU 探针）
 │   ├── audio-adsp/                  # ADSP 音频、TAS25xx 功放、麦克风、马达、手电筒、SSC 传感器
-│   ├── adreno830/                   # Adreno 830 内核驱动、A830Dcvs、XuanyuanCpuFreq
+│   ├── adreno830/                   # Adreno 830 内核驱动（含 NativeAdrenoPublish 准入保护、2 GiB NativeAdrenoMemory、A830Dcvs、XuanyuanCpuFreq）
 │   └── storage-ufs/                 # DadaUfs / QcomUfsDma SMMU 存储驱动
 ├── patches/
-│   ├── xnu-12377/                   # 设备级 XNU 补丁
-│   ├── os-ios-27.2-24B119/          # iOS 27.2 (24B119) 专属 XNU 补丁（T8160/PAUTH/CSSC/AppSync/GPU 等）
+│   ├── unixnu-upstream/             # 基于 UniXNU 8542980d 的宿主机脚本与预链接叠加补丁（unixnu-24b119-host-overlay.patch）
+│   ├── xnu-12377/                   # 设备级 XNU 补丁（series）
+│   ├── os-ios-27.2-24B119/          # iOS 27.2 (24B119) 全量自包含 XNU 补丁集（32 个 xuanyuan/24B119 基础补丁 + Phase 2/3 + Wave 79 + Wave 80，无悬空依赖）
 │   ├── wave79-xnu/                  # Wave 79 XNU 补丁（iOS 共享着色器缓存只读挂载 + 上游 PR #403 Swap-in I/O 提权）
 │   ├── wave80-xnu/                  # Wave 80 XNU 补丁（40 页 4K 引导页表支持 16 GiB + 12 GiB KVA 预算重分配）
 │   ├── wave80-darwinboot/           # Wave 80 ESP 驻留 16 GiB DarwinBoot.efi 源码（WindowSize.h + DarwinBoot.c）
-│   └── adreno-metal/                # Wave 79 AdrenoMetal iOS 共享系统着色器缓存补丁
+│   └── adreno-metal/                # AdrenoMetal 24B119 叠加补丁（XR10/旋转着色器、WC 回退、Wave 79c iOS 共享系统着色器缓存）
 ├── userland/
-│   ├── gnssd/                       # xuanyuan-gnssd（CoreLocation / QMI_LOC 桥接守护进程）
+│   ├── gnssd/                       # xuanyuan-gnssd（Wave 78/79c 双/三频 QMI_LOC -> CoreLocation 守护进程）
 │   ├── sensors-bridge/              # SensorsBridge（ADSP SSC -> CoreMotion/指南针/气压计）
+│   ├── torch-bridge/                # TorchBridge（控制中心手电筒桥接）
+│   ├── iris-vt/                     # XuanyuanIrisVTPlugin（VideoToolbox 硬件解码插件）
 │   └── audio-hal/                   # XuanyuanAudio CoreAudio HAL 源码
-├── scripts/                         # 可复现构建、GPU 插件单编与 ESP 静态验证脚本
+├── scripts/
+│   ├── data/                        # 24B119 IOAccelerator ABI 描述（ioaccelerator-base-abi-24B119.json）
+│   ├── policies/ios-27.2-24B119/    # 24B119 prelink 回归策略（prelink-regression.json）
+│   └── *.sh / *.py                  # 全套可复现构建脚本（含 build_boot_wave74.py、Boot 388/389 Wave 79c 与 Boot 390–394 Wave 80 脚本及 ESP 静态校验）
 └── docs/
+    ├── HANDOFF_BOOT394_BASELINE.md  # Boot 394 Wave 80（12 GiB RAM + 2 GiB VRAM + 1.5 GiB UFS + 120Hz 打断动画）金牌基线交接文档
+    ├── HANDOFF_BOOT388_BASELINE.md  # Boot 388 Wave 78+79c 金牌基线交接文档
     ├── PROGRESS_BOOT386.md          # Boot 380 -> 385 -> 386 脱敏实测进度报告
-    └── KNOWN_ISSUES_AND_ROADMAP.md  # 当前已知问题（含 Boot 386 dirs_cleaner 缓存路径修复计划）与路线图
+    └── KNOWN_ISSUES_AND_ROADMAP.md  # 当前已知问题与路线图
 ```
 
 ---
@@ -84,16 +98,27 @@ ios-27.2-on-xiaomi15ultra/
    - 上游主仓：[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)
    - 参考设备与组件：[UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)、[UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi)、[UniXNU/QcaBluetooth](https://github.com/UniXNU/QcaBluetooth)、[UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband)、[UniXNU/QcomIris](https://github.com/UniXNU/QcomIris)
 2. **准备本地专有文件**：按 [`proprietary-files.txt`](proprietary-files.txt) 从你合法持有的 iOS 27.2 (`24B119`) IPSW 与小米 15 Ultra 原厂固件中提取所需文件至本地缓存目录，并先备份原厂 `boot_a.img`。
-3. **验证与构建流程**：
+3. **按 UniXNU 标准流程应用 24B119 叠加层并构建**：
    ```bash
-   # 参考 UniXNU 标准流程
+   # 1) 检出锁定版本的上游 UniXNU（见 feeds.toml）
    git clone https://github.com/UniXNU/UniXNU
    cd UniXNU
-   ./unixnu defconfig xuanyuan_ipados27_defconfig -D ../ios-27.2-on-xiaomi15ultra
-   ./unixnu fetch -D ../ios-27.2-on-xiaomi15ultra
-   ./unixnu status --json -D ../ios-27.2-on-xiaomi15ultra
+   git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+
+   # 2) 合入 24B119 宿主机叠加补丁与完整 OS Profile / 策略 / 符号元数据
+   git apply ../ios-27.2-on-xiaomi15ultra/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch
+   cp -r ../ios-27.2-on-xiaomi15ultra/profiles/os/ios-27.2-24B119 profiles/os/
+   cp -r ../ios-27.2-on-xiaomi15ultra/scripts/policies/ios-27.2-24B119 scripts/policies/
+   cp ../ios-27.2-on-xiaomi15ultra/scripts/data/ioaccelerator-base-abi-24B119.json scripts/data/
+   mkdir -p kits/XnuPrelink/fixtures
+   cp ../ios-27.2-on-xiaomi15ultra/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json kits/XnuPrelink/fixtures/
+
+   # 3) 按 UniXNU 标准命令配置与验证（使用仓库内置 soc/sm8750）
+   ./unixnu defconfig xuanyuan_ipados27_defconfig -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
+   ./unixnu fetch -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
+   ./unixnu status --json -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
    ```
-   隔离增量构建与静态门禁校验脚本见 [`scripts/`](scripts/)（`verify_esp.py`、`build_gpu_wave79.py`、`build_a830_wave79_boot386.py`、`build_boot386_wave79_coldperf.sh`）。
+   完整内核预链接与 ESP 打包脚本（`build_boot_wave74.py`、Boot 388/389 Wave 79c 构建链 `build_boot388_wave79c_coldperf.sh` / `build_a830_wave79c_boot388.py` / `build_gpu_wave79c.py` / `build_boot389_wave79c_gold.sh`、以及 Boot 390–394 Wave 80 构建链 `build_boot394_xnu_12g_esp.sh` / `verify_wave80_boot394.py`）均已完整收录于 [`scripts/`](scripts/)。
 
 ---
 

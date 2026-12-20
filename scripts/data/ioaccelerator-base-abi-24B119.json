@@ -1,0 +1,20 @@
+{
+  "kernelcache_sha256": "1aaf47dbc73650e3f9d967b3faf3a3d2c6cc880fe15fcf0296769963423ce59e",
+  "collection_slide": "0x1f000000000",
+  "metaclass": "0xfffffe000b9f48d0",
+  "instance_bytes": 136,
+  "virtual_entries": 168,
+  "operational_overrides": [],
+  "metadata_overrides": [
+    0,
+    1,
+    7
+  ],
+  "protected_compatible_constructor_aliases": [
+    "0xfffffe000a1275b0",
+    "0xfffffe000a1275e8"
+  ],
+  "nondeleting_destructor": "0xfffffe000a127620",
+  "get_meta_class": "0xfffffe000a127684",
+  "evidence": "24B119 IOGPUFamily static initializer at 0xfffffe000a12c360 constructs IOAcceleratorES::gMetaClass (0xfffffe000b9f48d0) with size 0x88. vtable 0xfffffe0008376b38 (+0x10 address point 0xfffffe0008376b48) has 168 IOService entries with 0 diversity diffs; only slots 0, 1 (destructors 0xfffffe000a127628, 0xfffffe000a127630) and 7 (getMetaClass 0xfffffe000a127684) override IOService."
+}

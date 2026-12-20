@@ -1,0 +1,136 @@
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2838,20 +2838,15 @@
+ #endif /* CODE_SIGNING_MONITOR */
+ 	}
+ #if __arm64__
+-	if ((prot & VM_PROT_EXECUTE) &&
++	if (cs_text_fixup_parsed != 0 && (prot & VM_PROT_EXECUTE) &&
+ 	    object->pager != NULL && !object->internal &&
+ 	    object->alive && !object->terminating) {
+-		void *exec_kva = (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT);
+-		uint32_t exec_rw = xuanyuan_rewrite_t8160_exec_page(exec_kva);
+-		if (cs_text_fixup_parsed != 0) {
+-			struct vnode *fix_vp = vnode_pager_lookup_vnode(object->pager);
+-			if (fix_vp != NULL) {
+-				memory_object_offset_t fix_off = m->vmp_offset + object->paging_offset;
+-				exec_rw += cs_text_fixup_page(fix_vp, fix_off, exec_kva);
+-			}
+-		}
+-		if (exec_rw != 0) {
+-			cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++		struct vnode *fix_vp = vnode_pager_lookup_vnode(object->pager);
++		if (fix_vp != NULL) {
++			memory_object_offset_t fix_off = m->vmp_offset + object->paging_offset;
++			if (cs_text_fixup_page(fix_vp, fix_off, (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT)) != 0) {
++				cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++			}
+ 		}
+ 	}
+ #endif
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -761,11 +761,103 @@
+ 	}
+ }
+ 
++static uint32_t
++xy_t8160_rewrite_word(uint32_t w, bool *is_pauth)
++{
++	*is_pauth = false;
++	if (w == 0xdac1a7feu) {
++		*is_pauth = true;
++		return 0xd503237fu; /* pacibsppc -> pacibsp */
++	}
++	if (w == 0xdac1a3feu) {
++		*is_pauth = true;
++		return 0xd503233fu; /* paciasppc -> paciasp */
++	}
++	if ((w & 0xffe0001fu) == 0x5520001fu || (w & 0xfffffc1fu) == 0xd61f0c1eu) {
++		*is_pauth = true;
++		return 0xd65f0fffu; /* retabsppc -> retab */
++	}
++	if ((w & 0xffe0001fu) == 0x5500001fu || (w & 0xfffffc1fu) == 0xd61f081eu) {
++		*is_pauth = true;
++		return 0xd65f0bffu; /* retaasppc -> retaa */
++	}
++	if ((w & 0xffe0001fu) == 0xf3a0001fu || (w & 0xfffffc1fu) == 0xdac19c1eu) {
++		*is_pauth = true;
++		return 0xd50323ffu; /* autibsppc -> autibsp */
++	}
++	if ((w & 0xffe0001fu) == 0xf380001fu || (w & 0xfffffc1fu) == 0xdac1941eu) {
++		*is_pauth = true;
++		return 0xd50323bfu; /* autiasppc -> autiasp */
++	}
++	if ((w & 0xffe0e000u) == 0x9a002000u) {
++		uint32_t imm3 = (w >> 10) & 7u;
++		uint32_t rd = w & 31u;
++		uint32_t rn = (w >> 5) & 31u;
++		if (rd == 31u || rn == 31u) {
++			return (imm3 <= 4u) ? ((w & 0x001f1fffu) | 0x8b206000u) : 0u;
++		}
++		return (w & 0x001f1fffu) | 0x8b000000u; /* add Xd, Xn, Xm, lsl #imm3 */
++	}
++	if ((w & 0xffe0e000u) == 0xda002000u) {
++		uint32_t imm3 = (w >> 10) & 7u;
++		uint32_t rd = w & 31u;
++		uint32_t rn = (w >> 5) & 31u;
++		if (rd == 31u || rn == 31u) {
++			return (imm3 <= 4u) ? ((w & 0x001f1fffu) | 0xcb206000u) : 0u;
++		}
++		return (w & 0x001f1fffu) | 0xcb000000u; /* sub Xd, Xn, Xm, lsl #imm3 */
++	}
++	if ((w & 0xffe00000u) == 0x9b600000u) {
++		return w & ~0x00600000u; /* maddpt / msubpt -> madd / msub */
++	}
++	return 0u;
++}
++
+ static bool
+ xy_emulate_t8160_undef(arm_saved_state_t *state, uint32_t instr, bool is_user)
+ {
+ 	if (!is_saved_state64(state)) {
+ 		return false;
++	}
++
++	if (is_user) {
++		bool is_pauth = false;
++		uint32_t nw = xy_t8160_rewrite_word(instr, &is_pauth);
++		if (nw != 0u) {
++			extern uint64_t xy_t8160_pauth_rewrites, xy_t8160_cpa_rewrites;
++			uint64_t fpc = get_saved_state_pc(state);
++			vm_map_t umap = current_map();
++			ppnum_t pp = (umap != VM_MAP_NULL && umap->pmap != NULL && (fpc & 3u) == 0u)
++			    ? pmap_find_phys(umap->pmap, fpc) : 0;
++			if (pp != 0) {
++				pmap_paddr_t pa = ptoa(pp) | (fpc & PAGE_MASK);
++				if (isphysmem(pa)) {
++					vm_offset_t kva = phystokv(pa);
++					uint32_t cur = __atomic_load_n((uint32_t *)kva, __ATOMIC_ACQUIRE);
++					if (cur == instr) {
++						__atomic_store_n((uint32_t *)kva, nw, __ATOMIC_RELEASE);
++						InvalidatePoU_IcacheRegion(kva, sizeof(uint32_t));
++						uint64_t pa_cnt = is_pauth
++						    ? os_atomic_inc(&xy_t8160_pauth_rewrites, relaxed)
++						    : os_atomic_load(&xy_t8160_pauth_rewrites, relaxed);
++						uint64_t cp_cnt = !is_pauth
++						    ? os_atomic_inc(&xy_t8160_cpa_rewrites, relaxed)
++						    : os_atomic_load(&xy_t8160_cpa_rewrites, relaxed);
++						uint64_t tot = pa_cnt + cp_cnt;
++						if (tot == 1 || tot == 64 || tot == 1024 || tot == 16384 || tot == 65536 || tot == 262144) {
++							printf("XGPU T8160PATCH pauth=%llu cpa=%llu\n",
++							    (unsigned long long)pa_cnt, (unsigned long long)cp_cnt);
++						}
++						return true;
++					} else if (cur == nw) {
++						InvalidatePoU_IcacheRegion(kva, sizeof(uint32_t));
++						return true;
++					}
++				}
++			}
++			/* Raced with eviction/concurrent patch: retry same PC */
++			return true;
++		}
+ 	}
+ 
+ 	uint32_t sf = instr >> 31;

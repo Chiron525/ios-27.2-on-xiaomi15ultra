@@ -1,0 +1,116 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8763,6 +8763,40 @@
+ 	    "/System/Library/Audio/Plug-Ins/HAL/XuanyuanAudio.driver/Info.plist",
+ 	    &audio_stage, &audio_status);
+ 	printf("XGPU AUDIO HAL mount stage=%d status=%d\n", audio_stage, audio_status);
++	/* Phase 2E: AppSync owner-signed copies at original service paths (appsync=1). */
++	uint32_t appsync_enabled = 0;
++	PE_parse_boot_argn("appsync", &appsync_enabled, sizeof(appsync_enabled));
++	if (appsync_enabled == 1) {
++		static const char as_lib_source[] = "/private/var/ngpu/appsync/lib", as_lib_point[] = "/usr/lib";
++		static volatile int as_lib_stage, as_lib_status;
++		native_gpu_addon_mount(p, scratch, 0x600, as_lib_source, sizeof(as_lib_source),
++		    as_lib_point, sizeof(as_lib_point), "/usr/lib/dyld", "/usr/lib/UniXNUAppSync.dylib",
++		    &as_lib_stage, &as_lib_status);
++		if (as_lib_stage == 5 && !as_lib_status) {
++			static const char as_exec_source[] = "/private/var/ngpu/appsync/libexec", as_exec_point[] = "/usr/libexec";
++			static const char as_helper_source[] = "/private/var/ngpu/appsync/helper";
++			static const char as_helper_point[] = "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc";
++			static const char as_sb_source[] = "/private/var/ngpu/appsync/coreservices";
++			static const char as_sb_point[] = "/System/Library/CoreServices";
++			static volatile int as_exec_stage, as_exec_status, as_helper_stage, as_helper_status, as_sb_stage, as_sb_status;
++			native_gpu_addon_mount(p, scratch, 0x600, as_exec_source, sizeof(as_exec_source),
++			    as_exec_point, sizeof(as_exec_point), "/usr/libexec/launchd_cache_loader", "/usr/libexec/unixnu-appinst",
++			    &as_exec_stage, &as_exec_status);
++			native_gpu_addon_mount(p, scratch, 0x600, as_helper_source, sizeof(as_helper_source),
++			    as_helper_point, sizeof(as_helper_point),
++			    "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc/Info.plist",
++			    "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc/UniXNUAppSync.runtime", &as_helper_stage, &as_helper_status);
++			native_gpu_addon_mount(p, scratch, 0x600, as_sb_source, sizeof(as_sb_source),
++			    as_sb_point, sizeof(as_sb_point), "/System/Library/CoreServices/SystemVersion.plist",
++			    "/System/Library/CoreServices/SpringBoard.app/UniXNUAppSync.runtime", &as_sb_stage, &as_sb_status);
++			printf("[appsync-runtime] installd=%d/%d helper=%d/%d SpringBoard=%d/%d\n",
++			    as_exec_stage, as_exec_status, as_helper_stage, as_helper_status, as_sb_stage, as_sb_status);
++		}
++		printf("[appsync-runtime] library=%d/%d\n", as_lib_stage, as_lib_status);
++	}
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+@@ -9619,6 +9653,22 @@
+ 	vnode_put(covered);
+ }
+ 
++volatile int native_staged_union_stage = 0;
++volatile int native_staged_union_status = -1;
++static void
++native_staged_apps_union(proc_t p, user_addr_t scratch)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("owner-staged-apps", &enabled, sizeof(enabled)) || enabled != 1) {
++		return;
++	}
++	static const char source[] = "/private/var/staged_system_apps", point[] = "/Applications";
++	native_gpu_addon_mount(p, scratch, 0x800, source, sizeof(source), point, sizeof(point),
++	    "/Applications/Preferences.app/Info.plist", "/Applications/Weather.app/Info.plist",
++	    &native_staged_union_stage, &native_staged_union_status);
++	printf("XGPU STOCKAPPS view=%d/%d\n", native_staged_union_stage, native_staged_union_status);
++}
++
+ static int
+ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -9662,6 +9712,8 @@
+ 	    (error = copyout("/private/var", request.path, 13)) ||
+ 	    (error = copyout(device_path, spec, strlen(device_path) + 1)) ||
+ 	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
++	/* Still the OS volume's /private/var before Data mounts over it */
++	native_staged_apps_union(p, scratch);
+ 	native_owner_data_stage = 2;
+ 	error = mount(p, &request, &result);
+ 	if (error) goto done;
+@@ -10859,3 +10911,39 @@
+     CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+     0, 0, sysctl_is_mte_enabled, "I", "Return whether MTE is enabled");
+ #endif /* HAS_MTE && (DEBUG || DEVELOPMENT) */
++
++extern int xuanyuan_ipa_window_read(uint64_t relative, uint32_t blocks, void *destination);
++static int
++sysctl_unixnu_ipa_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	struct { uint32_t block_off; uint32_t block_cnt; } in_req;
++	if (!req->newptr || req->newlen != sizeof(in_req)) {
++		return EINVAL;
++	}
++	int err = SYSCTL_IN(req, &in_req, sizeof(in_req));
++	if (err) {
++		return err;
++	}
++	if (in_req.block_cnt == 0 || in_req.block_cnt > 64) {
++		return EINVAL;
++	}
++	size_t bytes = (size_t)in_req.block_cnt * 4096U;
++	void *kbuf = kalloc_data(bytes, Z_WAITOK);
++	if (!kbuf) {
++		return ENOMEM;
++	}
++	int ok = xuanyuan_ipa_window_read((uint64_t)in_req.block_off, in_req.block_cnt, kbuf);
++	if (!ok) {
++		kfree_data(kbuf, bytes);
++		return EIO;
++	}
++	err = SYSCTL_OUT(req, kbuf, bytes);
++	kfree_data(kbuf, bytes);
++	return err;
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_ipa_read, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_ipa_read, "-", "Read-only offline IPA staging window");

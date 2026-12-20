@@ -1,0 +1,68 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index bcc7a80..b742347 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -488,6 +488,9 @@ static unsigned xy_p1_code, xy_p1_count;
+ static int xy_p1_error;
+ static unsigned xy_p1_fcntl_fd, xy_p1_fcntl_cmd, xy_p1_fcntl_n;
+ static uint64_t xy_p1_last_block;
++static uint64_t xy_p1_ref_wait_ev;
++static int xy_p1_ref_wait_pid;
++static unsigned xy_p1_ref_wait_n;
+ static unsigned xy_p1_block_n;
+ static uint64_t xy_p1_sig_enter, xy_p1_sig_sum_us, xy_p1_sig_max_us;
+ static unsigned xy_p1_sig_n, xy_p1_sig_pending;
+@@ -499,6 +502,15 @@ unsigned xuanyuan_p1_fcntl_fd(void) { return xy_p1_fcntl_fd; }
+ unsigned xuanyuan_p1_fcntl_cmd(void) { return xy_p1_fcntl_cmd; }
+ unsigned xuanyuan_p1_fcntl_n(void) { return xy_p1_fcntl_n; }
+ unsigned long long xuanyuan_p1_last_block(void) { return xy_p1_last_block; }
++void xuanyuan_note_refwait(uint64_t event, int target)
++{
++	xy_p1_ref_wait_ev = event;
++	xy_p1_ref_wait_pid = target;
++	xy_p1_ref_wait_n++;
++}
++int xuanyuan_p1_refwait_pid(void) { return xy_p1_ref_wait_pid; }
++unsigned long long xuanyuan_p1_refwait_ev(void) { return xy_p1_ref_wait_ev; }
++unsigned xuanyuan_p1_refwait_n(void) { return xy_p1_ref_wait_n; }
+ unsigned xuanyuan_p1_block_n(void) { return xy_p1_block_n; }
+ unsigned xuanyuan_p1_sig_n(void) { return xy_p1_sig_n; }
+ unsigned xuanyuan_p1_sig_avg_us(void) { return xy_p1_sig_n ? (unsigned)(xy_p1_sig_sum_us / xy_p1_sig_n) : 0u; }
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index c6e848e..3cba0d2 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -392,6 +392,9 @@ struct image_params;    /* Forward */
+ extern void kprintf(const char *fmt, ...);
+ static unsigned xy_exec_n, xy_spawn_n;
+ extern unsigned long long xuanyuan_p1_last_block(void);
++extern int xuanyuan_p1_refwait_pid(void);
++extern unsigned long long xuanyuan_p1_refwait_ev(void);
++extern unsigned xuanyuan_p1_refwait_n(void);
+ extern unsigned xuanyuan_p1_block_n(void);
+ static unsigned xy_spawn_calls;
+ static int xy_spawn_last_err;
+@@ -399,7 +402,7 @@ static char xy_exec_last[72];
+ static char xy_spawn_last[56];
+ static void xy_trace_note_exec(const char *p) { xy_exec_n++; if (p) strlcpy(xy_exec_last, p, sizeof(xy_exec_last)); }
+ static void xy_trace_note_spawn(const char *a0, const char *a1) { xy_spawn_n++; const char *s = (a1 && a1[0]) ? a1 : (a0 ? a0 : ""); strlcpy(xy_spawn_last, s, sizeof(xy_spawn_last)); }
+-void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n()); }
++void xuanyuan_trace_summary(char *buf, unsigned cap) { snprintf(buf, cap, "exec=%u last=%s spawn=%u last=%s pcalls=%u perr=%d blk=%llx blkn=%u refp=%d refev=%llx refn=%u", xy_exec_n, xy_exec_last, xy_spawn_n, xy_spawn_last, xy_spawn_calls, xy_spawn_last_err, xuanyuan_p1_last_block(), xuanyuan_p1_block_n(), xuanyuan_p1_refwait_pid(), xuanyuan_p1_refwait_ev(), xuanyuan_p1_refwait_n()); }
+ static int exec_activate_image(struct image_params *imgp);
+ static int exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp);
+ static int load_return_to_errno(load_return_t lrtn);
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index 5959fa9..90d222e 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -907,6 +907,10 @@ __attribute__((noinline))
+ static void
+ proc_ref_wait(proc_t p, event_t event, proc_ref_bits_t mask, bool locked)
+ {
++	if (proc_pid(current_proc()) == 1) {
++		extern void xuanyuan_note_refwait(uint64_t, int);
++		xuanyuan_note_refwait((uint64_t)event, p->p_pid);
++	}
+ 	assert_wait(event, THREAD_UNINT | THREAD_WAIT_NOREPORT);
+ 
+ 	if (os_ref_get_raw_mask(&p->p_refcount) & mask) {

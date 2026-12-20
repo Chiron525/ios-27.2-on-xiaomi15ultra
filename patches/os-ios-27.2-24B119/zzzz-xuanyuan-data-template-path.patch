@@ -1,0 +1,43 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9437,9 +9437,9 @@
+ 					} else {
+ 						child_error = xyt_copy_file(p, scratch, child, path, mode, uid, gid,
+ 						    buffer, chunk, ctx);
+-					}
+-					if (!child_error) {
+-						xuanyuan_template_files++;
++						if (!child_error) {
++							xuanyuan_template_files++;
++						}
+ 					}
+ 				} else {
+ 					xuanyuan_template_skipped++;
+@@ -9498,12 +9498,13 @@
+ 		while (pending.count) {
+ 			const char *rel = pending.pool + pending.at[--pending.count];
+ 			vnode_t dir = NULLVP;
+-			if (strlen(path) + 1 + strlen(rel) >= MAXPATHLEN) {
++			const size_t rel_length = strlen(rel);
++			if (rel_length >= MAXPATHLEN - root) {
+ 				xyt_fail(ENAMETOOLONG);
+ 				continue;
+ 			}
+-			path[strlen(path)] = '/';
+-			strlcpy(path + strlen(path), rel, MAXPATHLEN - strlen(path));
++			path[root - 1] = '/';
++			memcpy(path + root, rel, rel_length + 1);
+ 			int error = vnode_lookupat(rel, VNODE_LOOKUP_NOFOLLOW | VNODE_LOOKUP_NOCROSSMOUNT,
+ 			    &dir, ctx, covered);
+ 			if (!error) {
+@@ -9513,9 +9514,7 @@
+ 			} else {
+ 				xyt_fail(error);
+ 			}
+-			path[strlen(path)] = '\0';
+-			/* restore the "/private/var" root prefix */
+-			strlcpy(path, "/private/var", MAXPATHLEN);
++			path[root - 1] = '\0';
+ 		}
+ 		xuanyuan_template_stage = 1;
+ 		kprintf("XUANYUAN DATA template dirs=%d files=%d mib=%d skipped=%d failed=%d error=%d\n",

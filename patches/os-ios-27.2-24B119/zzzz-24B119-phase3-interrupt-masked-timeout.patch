@@ -1,0 +1,12 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -121,7 +121,7 @@
+ #if SCHED_HYGIENE_DEBUG
+ 
+ #if XNU_PLATFORM_iPhoneOS
+-#define DEFAULT_INTERRUPT_MASKED_TIMEOUT 12000   /* 500us */
++#define DEFAULT_INTERRUPT_MASKED_TIMEOUT 0x249f000 /* 2000 ms at 19.2 MHz */
+ #elif XNU_PLATFORM_XROS
+ #define DEFAULT_INTERRUPT_MASKED_TIMEOUT 12000   /* 500us */
+ #else

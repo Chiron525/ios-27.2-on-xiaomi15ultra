@@ -1,0 +1,57 @@
+--- a/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
++++ b/drivers/GopFramebuffer/NativeLegacyDisplay.cpp
+@@ -103,6 +103,15 @@
+     // A swap can extend an existing touch deadline once its own hold reaches farther.
+     while (current < until &&
+            !__atomic_compare_exchange_n(&xy_psci_ret_inhibit_until, &current, until,
++                                        true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
++    }
++}
++
++static inline void xyExtendAnimUntil(uint64_t untilMs)
++{
++    uint64_t current = __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED);
++    while (current < untilMs &&
++           !__atomic_compare_exchange_n(&xyAnimActiveUntilMs, &current, untilMs,
+                                         true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+     }
+ }
+@@ -861,8 +870,8 @@
+         const uint64_t nowMs = drrNowMs();
+         if (fromTouch) {
+             xyAnimStreak = 0;
+-            __atomic_store_n(&xyAnimActiveUntilMs, nowMs + 320ull, __ATOMIC_RELAXED);
+-            xyInhibitPsciRetention(960000ULL); // 50 ms at 19.2 MHz
++            xyExtendAnimUntil(nowMs + 500ull);
++            xyInhibitPsciRetention(1920000ULL); // 100 ms at 19.2 MHz
+             if (xuanyuan_cpufreq_wake) xuanyuan_cpufreq_wake();
+             drrLastTouchMs = nowMs;
+             drrLastActivityMs = nowMs;
+@@ -884,9 +893,9 @@
+             if (drrHz >= 120u && dtUs > 0ull && dtUs <= 100000ull) {
+                 if (xyAnimStreak < 16u)
+                     ++xyAnimStreak;
+-                if (xyAnimStreak >= 2u) {
+-                    __atomic_store_n(&xyAnimActiveUntilMs, nowMs + 160ull, __ATOMIC_RELAXED);
+-                    xyInhibitPsciRetention(480000ULL); // 25 ms at 19.2 MHz
++                if (xyAnimStreak >= 1u) {
++                    xyExtendAnimUntil(nowMs + 220ull);
++                    xyInhibitPsciRetention(640000ULL); // 33 ms at 19.2 MHz
+                 }
+             } else {
+                 xyAnimStreak = 0;
+@@ -3550,7 +3559,13 @@
+ 
+ extern "C" void native_legacy_drr_wake(void)
+ {
+-    if (__atomic_load_n(&xyDrrCurrentHz, __ATOMIC_ACQUIRE) >= 120u || !xyDisplayObject)
++    if (!xyDisplayObject)
++        return;
++    uint64_t ns = 0;
++    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++    xyExtendAnimUntil(ns / 1000000ull + 500ull);
++    xyInhibitPsciRetention(1920000ULL);
++    if (__atomic_load_n(&xyDrrCurrentHz, __ATOMIC_ACQUIRE) >= 120u)
+         return;
+     auto *display = reinterpret_cast<NativeLegacyDisplay *>(xyDisplayObject);
+     if (IOWorkLoop *loop = display->getWorkLoop()) {

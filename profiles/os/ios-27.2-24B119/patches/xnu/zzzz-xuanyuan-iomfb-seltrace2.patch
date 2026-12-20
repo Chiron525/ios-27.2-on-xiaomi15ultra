@@ -1,0 +1,57 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -5084,7 +5084,7 @@
+ }
+ 
+ static void
+-xuanyuan_iomfb_selector(IOUserClient *client, uint32_t selector)
++xuanyuan_iomfb_selector_ret(IOUserClient *client, uint32_t selector, IOReturn result)
+ {
+ 	const OSMetaClass *meta;
+ 	const char *name;
+@@ -5101,9 +5101,9 @@
+ 	    !xuanyuan_name_prefix(name, "NativeGOP")) {
+ 		return;
+ 	}
+-	kprintf("XGPU SEL %s %u\n", name, (unsigned)selector);
+-}
+-#define XUANYUAN_IOMFB_SEL(client, selector) xuanyuan_iomfb_selector((client), (uint32_t)(selector))
++	kprintf("XGPU SEL pid=%d %s %u 0x%x\n", proc_selfpid(), name, (unsigned)selector,
++	    (unsigned)result);
++}
+ 
+ kern_return_t
+ is_io_connect_method_var_output
+@@ -5125,7 +5125,6 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
+-	XUANYUAN_IOMFB_SEL(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -5233,7 +5232,6 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
+-	XUANYUAN_IOMFB_SEL(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -5340,7 +5338,6 @@
+ )
+ {
+ 	CHECK( IOUserClient, connection, client );
+-	XUANYUAN_IOMFB_SEL(client, selector);
+ 
+ 	IOExternalMethodArguments args;
+ 	IOReturn ret;
+@@ -6677,6 +6674,7 @@
+ 		ret = externalMethod(selector, args);
+ 	}
+ 	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
++	xuanyuan_iomfb_selector_ret(this, selector, ret);
+ 
+ 	return ret;
+ }

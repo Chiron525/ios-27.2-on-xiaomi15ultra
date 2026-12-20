@@ -1,0 +1,47 @@
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1514,6 +1514,10 @@
+ 	mach_msg_type_number_t     numcodes  = 2;
+ 
+ 	boot_progress_user_breakpoint(state, esr);
++	if (ESR_EC(esr) == ESR_EC_BRK_AARCH64) {
++		extern void xuanyuan_log_user_breakpoint(uint64_t, uint64_t, uint64_t);
++		xuanyuan_log_user_breakpoint(get_saved_state_pc(state), get_saved_state_lr(state), esr);
++	}
+ 	if (ESR_EC(esr) == ESR_EC_BRK_AARCH64) {
+ 		/*
+ 		 * Consult the trap labels we know about to decide whether userspace
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -722,6 +722,23 @@
+ 	}
+ }
+ 
++/* Record two UI service exceptions without changing exception delivery. */
++void
++xuanyuan_log_user_breakpoint(uint64_t pc, uint64_t lr, uint64_t esr)
++{
++	unsigned ui_trap = 0;
++	if (!PE_parse_boot_argn("xy-ui-trap", &ui_trap, sizeof(ui_trap)) || ui_trap != 1) {
++		return;
++	}
++	char service[32] = {0};
++	proc_selfname(service, sizeof(service));
++	if (strcmp(service, "liveactivitiesd") == 0 || strcmp(service, "profiled") == 0) {
++		kprintf("XGPU UBRK name=%s pid=%d pc=%llx lr=%llx esr=%llx\n",
++		    service, proc_selfpid(), (unsigned long long)pc,
++		    (unsigned long long)lr, (unsigned long long)esr);
++	}
++}
++
+ void
+ xuanyuan_log_syscall_ret(int pid, int code, int error, uint64_t r0)
+ {
+@@ -790,6 +807,7 @@
+ 		"Screen", "panic", "Panic", "lockdown", "boot", "Boot", "stage",
+ 		"not published", "published", "XGPU", "gpu", "GPU", "pagani", "a830", "A830",
+ 		"Adreno", "adreno",
++		"XDESK ", "XSTACK491 ", "XWDT ",
+ 	};
+ 	unsigned i, j;
+ 

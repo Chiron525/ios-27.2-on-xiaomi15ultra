@@ -1,0 +1,103 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -28,6 +28,83 @@
+ #include <sys/sysent.h>
+ #include <sys/sysproto.h>
+ #include <sys/kauth.h>
++
++/* bh-483: XUANYUAN syscall trace. SpringBoard staying silent while backboardd keeps presenting
++ * the boot logo is invisible in the kernel log, so record its failing (and file/exec) syscalls with
++ * arguments when boot arg xy-sbtrace=1 is present; launchd, backboardd and runningboardd take part
++ * too because a failed job spawn there explains an incomplete boot. */
++static const char *xy_trace_names[] = { "SpringBoard", "launchd", "backboardd", "runningboardd" };
++
++static int
++xy_trace_name_matches(const char *name)
++{
++	for (unsigned i = 0; i < sizeof(xy_trace_names) / sizeof(xy_trace_names[0]); ++i) {
++		const char *a = name;
++		const char *b = xy_trace_names[i];
++		while (*a != 0 && *b != 0 && *a == *b) { ++a; ++b; }
++		if (*a == 0 && *b == 0) { return 1; }
++	}
++	return 0;
++}
++
++static int xy_trace_flag = -1;
++static uint64_t xy_trace_last_pid;
++static int xy_trace_last_code;
++static uint64_t xy_trace_args[3];
++static unsigned xy_trace_prints;
++
++static void
++xy_sbtrace_entry(struct proc *proc, int code, struct uthread *ut)
++{
++	if (xy_trace_flag < 0) {
++		unsigned v = 0;
++		xy_trace_flag = PE_parse_boot_argn("xy-sbtrace", &v, sizeof(v)) && v != 0;
++	}
++	if (!xy_trace_flag) { return; }
++	if (!xy_trace_name_matches(proc->p_comm)) { return; }
++	xy_trace_last_pid = (uint64_t)proc_pid(proc);
++	xy_trace_last_code = code;
++	xy_trace_args[0] = (uint64_t)ut->uu_arg[0];
++	xy_trace_args[1] = (uint64_t)ut->uu_arg[1];
++	xy_trace_args[2] = (uint64_t)ut->uu_arg[2];
++}
++
++static void
++xy_sbtrace_exit(struct proc *proc, int code, int error, struct uthread *ut)
++{
++	char path[128];
++	unsigned interesting = 0;
++	(void)ut;
++	if (!xy_trace_flag) { return; }
++	if ((uint64_t)proc_pid(proc) != xy_trace_last_pid || code != xy_trace_last_code) { return; }
++	if (xy_trace_prints >= 1200u) { return; }
++	switch (code) {
++	case 5: case 33: case 59: case 220: case 221:
++		interesting = 1;
++		break;
++	default:
++		break;
++	}
++	if (error == 0 && !interesting) { return; }
++	path[0] = 0;
++	if (interesting && xy_trace_args[0] != 0) {
++		if (copyin((user_addr_t)xy_trace_args[0], path, sizeof(path) - 1) == 0) {
++			path[sizeof(path) - 1] = 0;
++			for (unsigned i = 0; i < sizeof(path); ++i) {
++				if (path[i] == 0) { break; }
++				if (path[i] < 32 || path[i] > 126) { path[i] = '.'; }
++			}
++		} else {
++			path[0] = 0;
++		}
++	}
++	++xy_trace_prints;
++	kprintf("XYSC pid=%d %s code=%d err=%d a0=%llx a1=%llx a2=%llx %s\n",
++	    proc_pid(proc), proc->p_comm, code, error,
++	    (unsigned long long)xy_trace_args[0], (unsigned long long)xy_trace_args[1],
++	    (unsigned long long)xy_trace_args[2], path);
++}
++
+ #include <sys/bitstring.h>
+ 
+ #include <security/audit/audit.h>
+@@ -1015,6 +1092,7 @@
+ 		extern void xuanyuan_log_syscall(int, int, uint64_t, uint64_t, uint64_t);
+ 		xuanyuan_log_syscall((int)pid, (int)code, (uint64_t)uthread->uu_arg[0],
+ 		    (uint64_t)uthread->uu_arg[1], (uint64_t)uthread->uu_arg[2]);
++		xy_sbtrace_entry(proc, (int)code, uthread);
+ 	}
+ 
+ #ifdef CONFIG_IOCOUNT_TRACE
+@@ -1051,6 +1129,7 @@
+ 		extern void xuanyuan_log_syscall_ret(int, int, int, uint64_t);
+ 		xuanyuan_log_syscall_ret((int)pid, (int)code, (int)error,
+ 		    (uint64_t)uthread->uu_rval[0]);
++		xy_sbtrace_exit(proc, (int)code, (int)error, uthread);
+ 	}
+ 
+ #if CONFIG_MACF

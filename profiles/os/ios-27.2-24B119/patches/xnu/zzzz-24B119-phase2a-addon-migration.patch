@@ -1,0 +1,38 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8669,7 +8669,7 @@
+ 	static const char extensions_source[] = "/private/var/ngpu/addons", extensions_point[] = "/System/Library/Extensions";
+ 	static const char daemons_source[] = "/private/var/ngpu/daemons", daemons_point[] = "/System/Library/LaunchDaemons";
+ 	native_gpu_addon_mount(p, scratch, 0x400, extensions_source, sizeof(extensions_source), extensions_point,
+-	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalG17G.bundle",
++	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalG19P.bundle",
+ 	    "/System/Library/Extensions/NativeAdrenoMetal.bundle/Info.plist", &native_gpu_addon_stage,
+ 	    &native_gpu_addon_status);
+ 	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
+@@ -8891,10 +8891,10 @@
+ 	    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+ 	    "<plist version=\"1.0\">\n"
+ 	    "<dict>\n"
+-	    "<key>LastSystemVersion</key><string>24A446</string>\n"
++	    "<key>LastSystemVersion</key><string>24B119</string>\n"
+ 	    "<key>DMUserDataDisposition</key><dict>\n"
+ 	    "<key>SyntheticDidUpgrade</key><false/>\n"
+-	    "<key>buildVersion</key><string>24A446</string>\n"
++	    "<key>buildVersion</key><string>24B119</string>\n"
+ 	    "</dict></dict>\n"
+ 	    "</plist>\n";
+ 	static const struct {
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1011,9 +1011,9 @@
+ 		     instr == 0xd50321dfu || instr == 0xd503219fu ||
+ 		     instr == 0xd50323ffu || instr == 0xd50323bfu ||
+ 		     instr == 0xd65f0fffu || instr == 0xd65f0bffu ||
+-		     (instr & 0xffe0e000u) == 0x8b000000u ||
++		     (instr & 0xffe0c000u) == 0x8b000000u ||
+ 		     ((instr & 0xffe0e000u) == 0x8b206000u && ((instr >> 10) & 7u) <= 4u) ||
+-		     (instr & 0xffe0e000u) == 0xcb000000u ||
++		     (instr & 0xffe0c000u) == 0xcb000000u ||
+ 		     ((instr & 0xffe0e000u) == 0xcb206000u && ((instr >> 10) & 7u) <= 4u) ||
+ 		     (instr & 0xffe00000u) == 0x9b000000u ||
+ 		     (instr & 0xff000010u) == 0x54000000u)) {

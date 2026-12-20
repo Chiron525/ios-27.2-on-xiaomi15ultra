@@ -1,0 +1,28 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -121,7 +121,7 @@
+ #if SCHED_HYGIENE_DEBUG
+ 
+ #if XNU_PLATFORM_iPhoneOS
+-#define DEFAULT_INTERRUPT_MASKED_TIMEOUT 0x249f000 /* 2000 ms at 19.2 MHz */
++#define DEFAULT_INTERRUPT_MASKED_TIMEOUT 0x5b8d800 /* 5000 ms at 19.2 MHz */
+ #elif XNU_PLATFORM_XROS
+ #define DEFAULT_INTERRUPT_MASKED_TIMEOUT 12000   /* 500us */
+ #else
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -111,10 +111,10 @@
+ static uint8_t cluster_initialized = 0;
+ #endif
+ 
+-MACHINE_TIMEOUT_DEV_WRITEABLE(LockTimeOut, "lock", 24e6 /* 1.25s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
++MACHINE_TIMEOUT_DEV_WRITEABLE(LockTimeOut, "lock", 115200000 /* 6.0s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
+ machine_timeout_t LockTimeOutUsec; // computed in ml_init_lock_timeout
+ 
+-MACHINE_TIMEOUT_DEV_WRITEABLE(TLockTimeOut, "ticket-lock", 12e6 /* 0.625s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
++MACHINE_TIMEOUT_DEV_WRITEABLE(TLockTimeOut, "ticket-lock", 96000000 /* 5.0s @ 19.2 MHz */, MACHINE_TIMEOUT_UNIT_TIMEBASE, NULL);
+ 
+ TUNABLE_DEV_WRITEABLE(uint64_t, MutexSpin, "mutex-spin", 240 /* 10us */);
+ 

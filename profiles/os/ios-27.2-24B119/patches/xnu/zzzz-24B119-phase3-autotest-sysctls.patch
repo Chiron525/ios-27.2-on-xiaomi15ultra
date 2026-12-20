@@ -1,0 +1,165 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10947,3 +10947,161 @@
+ }
+ SYSCTL_PROC(_kern, OID_AUTO, unixnu_ipa_read, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED,
+     0, 0, sysctl_unixnu_ipa_read, "-", "Read-only offline IPA staging window");
++
++extern int xuanyuan_touch_inject_single(uint32_t active, uint32_t x, uint32_t y);
++extern bool native_legacy_sample_presented(uint32_t *pixels, unsigned scale);
++extern volatile uint32_t xuanyuan_bl_diag[8];
++extern int xuanyuan_audio_read_diag(uint32_t out[16]);
++
++static int
++sysctl_unixnu_touch_inject SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	struct { uint32_t active; uint32_t x; uint32_t y; } in_req;
++	if (!req->newptr || req->newlen != sizeof(in_req)) {
++		return EINVAL;
++	}
++	int err = SYSCTL_IN(req, &in_req, sizeof(in_req));
++	if (err) {
++		return err;
++	}
++	int rc = xuanyuan_touch_inject_single(in_req.active, in_req.x, in_req.y);
++	return rc == 0 ? 0 : EIO;
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_touch_inject, CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_touch_inject, "-", "Root-only HID touch injection for unattended testing");
++
++static int
++sysctl_unixnu_bl_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	uint32_t out[8];
++	for (unsigned i = 0; i < 8; ++i) {
++		out[i] = xuanyuan_bl_diag[i];
++	}
++	return SYSCTL_OUT(req, out, sizeof(out));
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_bl_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_bl_read, "-", "Root-only backlight diag readback");
++
++static int
++sysctl_unixnu_fb_snap SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	const size_t bytes = 360U * 800U * 4U;
++	uint32_t *kbuf = (uint32_t *)kalloc_data(bytes, Z_WAITOK);
++	if (!kbuf) {
++		return ENOMEM;
++	}
++	if (!native_legacy_sample_presented(kbuf, 4U)) {
++		kfree_data(kbuf, bytes);
++		return EAGAIN;
++	}
++	int err = SYSCTL_OUT(req, kbuf, bytes);
++	kfree_data(kbuf, bytes);
++	return err;
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_fb_snap, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_fb_snap, "-", "Root-only 360x800 presented framebuffer snapshot");
++
++static int
++sysctl_unixnu_audio_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	uint32_t out[16];
++	for (unsigned i = 0; i < 16; ++i) {
++		out[i] = 0;
++	}
++	(void)xuanyuan_audio_read_diag(out);
++	return SYSCTL_OUT(req, out, sizeof(out));
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_audio_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_audio_read, "-", "Root-only audio HAL/ADSP diag readback");
++
++extern uint32_t native_legacy_anim_read(void *out, uint32_t max_bytes);
++static int
++sysctl_unixnu_anim_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	const uint32_t cap = 256U * 120U;
++	void *kbuf = kalloc_data(cap, Z_WAITOK);
++	if (!kbuf) {
++		return ENOMEM;
++	}
++	uint32_t nbytes = native_legacy_anim_read(kbuf, cap);
++	int err = nbytes ? SYSCTL_OUT(req, kbuf, nbytes) : 0;
++	kfree_data(kbuf, cap);
++	return err;
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_anim_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_anim_read, "-", "Root-only per-frame animation profiler ring");
++
++extern uint32_t native_legacy_thermal_read(uint32_t *out, uint32_t max_words);
++static int
++sysctl_unixnu_thermal_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	extern uint64_t xy_t8160_exec_pages;
++	extern uint64_t xy_t8160_ontrap_hits;
++	extern uint64_t xy_t8160_pauth_rewrites;
++	extern uint64_t xy_t8160_cpa_rewrites;
++	extern uint64_t xy_cssc_el0_total(void);
++	uint32_t vals[36] = {0};
++	uint32_t n = native_legacy_thermal_read(vals, 36U);
++	if (n >= 25U) {
++		vals[25] = (uint32_t)__atomic_load_n(&xy_t8160_exec_pages, __ATOMIC_RELAXED);
++		vals[26] = (uint32_t)__atomic_load_n(&xy_t8160_ontrap_hits, __ATOMIC_RELAXED);
++		vals[27] = (uint32_t)(__atomic_load_n(&xy_t8160_pauth_rewrites, __ATOMIC_RELAXED) +
++		    __atomic_load_n(&xy_t8160_cpa_rewrites, __ATOMIC_RELAXED));
++		vals[28] = (uint32_t)xy_cssc_el0_total();
++		if (n < 36U) {
++			n = 36U;
++		}
++		// Keep the older fixed-size ABI layouts available to their callers.
++		if (req->oldptr && (req->oldlen == 25U * sizeof(uint32_t) ||
++		    req->oldlen == 29U * sizeof(uint32_t) ||
++		    req->oldlen == 33U * sizeof(uint32_t))) {
++			n = (uint32_t)(req->oldlen / sizeof(uint32_t));
++		}
++	}
++	return n ? SYSCTL_OUT(req, vals, n * sizeof(uint32_t)) : 0;
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_thermal_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_thermal_read, "-", "Root-only thermal, power, and UFS telemetry");
++
++struct xy_cssc_sample {
++	uint64_t pc;
++	uint32_t instr;
++	uint32_t cpu;
++};
++extern struct xy_cssc_sample xy_cssc_samples[32];
++
++static int
++sysctl_unixnu_cssc_samples SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	return SYSCTL_OUT(req, xy_cssc_samples, sizeof(xy_cssc_samples));
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_cssc_samples, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_cssc_samples, "-", "Root-only sampled EL0 CSSC instructions");

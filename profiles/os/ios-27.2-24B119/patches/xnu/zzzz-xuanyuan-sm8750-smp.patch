@@ -1,0 +1,47 @@
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -7,6 +7,8 @@
+ 
+ #define NO_MONITOR 1
+ #define NO_ECORE 1
++#define HAS_CLUSTER 1
++#define NO_CPU_OVRD 1
+ 
+ /*
+  * UniXNU: 16-bit hardware ASIDs (TCR_EL1.AS), one per address space. With 8 bits the pmap shares each hardware ASID among
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -104,8 +104,8 @@
+ #include <kern/kpc.h>
+ #endif /* CONFIG_CPU_COUNTERS */
+ 
+-#define MPIDR_CPU_ID(mpidr_el1_val)             (((mpidr_el1_val) & MPIDR_AFF0_MASK) >> MPIDR_AFF0_SHIFT)
+-#define MPIDR_CLUSTER_ID(mpidr_el1_val)         (((mpidr_el1_val) & MPIDR_AFF1_MASK) >> MPIDR_AFF1_SHIFT)
++#define MPIDR_CPU_ID(mpidr_el1_val)             (((mpidr_el1_val) & MPIDR_AFF1_MASK) >> MPIDR_AFF1_SHIFT)
++#define MPIDR_CLUSTER_ID(mpidr_el1_val)         (((mpidr_el1_val) & MPIDR_AFF2_MASK) >> MPIDR_AFF2_SHIFT)
+ 
+ #if HAS_CLUSTER
+ static uint8_t cluster_initialized = 0;
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -146,7 +146,7 @@
+ 	add		x19, x19, EXT(ResetHandlerData)@pageoff
+ 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
+ #if HAS_CLUSTER
+-	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
++	and		x0, x15, #0xFFFFFF					// SM8750: core in Aff1, cluster in Aff2
+ #else
+ 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
+ #endif
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -3218,7 +3218,8 @@
+ 	.initial_thread_sched_mode                      = sched_clutch_initial_thread_sched_mode,
+ 	.processor_runq_count                           = sched_clutch_runq_count,
+ 	.processor_bound_count                          = sched_clutch_processor_bound_count,
+-	.multiple_psets_enabled                         = TRUE,
++	/* SM8750: one Clutch pset until Edge per-cluster support is enabled. */
++	.multiple_psets_enabled                         = FALSE,
+ 	.avoid_processor_enabled                        = FALSE,
+ 	.thread_avoid_processor                         = NULL,
+ 	.update_thread_bucket                           = sched_clutch_update_thread_bucket,

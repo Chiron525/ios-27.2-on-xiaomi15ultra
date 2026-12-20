@@ -1,0 +1,741 @@
+diff --git a/components.toml b/components.toml
+index 5d9b8f8..4a65c8a 100644
+--- a/components.toml
++++ b/components.toml
+@@ -255,7 +255,7 @@ kind = "driver"
+ function = "AppleKeyStore state and selector handling"
+ scope = "os"
+ repository = "https://github.com/UniXNU/AppleKeyStoreState.git"
+-revision = "309cf58559f4671cc8541c9375440801a698c671"
++revision = "6ff4f11d8fdf853351f8d98e1bbe1373fb8da2e6"
+ path = "drivers/AppleKeyStoreState"
+ hardware = ["AppleKeyStore ABI"]
+ os_abi = ["ipados-17.7.11-21H461", "ipados-27.0.1-24A446", "macos-27.3-26C5035r"]
+diff --git a/docs/porting/baseband.md b/docs/porting/baseband.md
+index 321fa78..ecda056 100644
+--- a/docs/porting/baseband.md
++++ b/docs/porting/baseband.md
+@@ -41,6 +41,26 @@ Read `baseband/QcomBaseband.h` and the [Coachz integration](https://github.com/U
+ 5. Package and mount the Apple firmware where ABM and BBUpdater look for it. The reference's SAHARA endpoint consumes that boot exchange while the Qualcomm modem continues running its own firmware.
+ 6. Publish the PDP manager services required by CommCenter. Check ABM boot completion, QMUX clients, SIM status, modem identity and Settings > Cellular separately.
+ 
++On Mav25 targets the ADT `/baseband` node enables the bridge. Once QRTR is ready, call `coachz_baseband_set_bootstage(2)` on the transport worker to update AppleBasebandPCIControl's 32-bit `bootstage` property and notify its clients. Its `AppleBasebandPCI` provider holds the control, 18 PCI interfaces and the PDP manager. The bridge routes standard QMI, filters known Apple NAS/WDS vendor TLVs, answers selected Apple-private requests locally and supplies BSP activation state. `coachz_baseband_get_stats` reports service availability, traffic counters, PDP interface count, SIM presence and readiness, and GW provisioning mappings.
++
++The QMUX bridge supports 192 clients. On SM8750 Mav25, host NAS clients share QRTR ports `0x41c0` and `0x41c1` for subscriptions 0 and 1. After a successful BindSubscription, later binds on that subscription are answered locally. Responses return to the originating QMUX client, and indications go to active clients on the same subscription. Releasing a host client preserves the ports. A NAS server change clears bindings and pending transactions. A later failed bind response leaves a successful binding active. The bridge retains enabled NAS `0x0003` standard one-byte indication flags per subscription. It records flags after queueing succeeds and clears them on a NAS server change or when the last host client leaves the subscription.
++
++On Xuanyuan, read `kern.xuanyuan_bb_qmi` for counters and SIM slot mappings and `kern.xuanyuan_bb_qmi_log` for startup and recent traffic. The header trace contains service and message IDs, message types and QMI result errors for requests, replies, indications and CTL client allocation failures. The header tokens exclude subscriber data and message payloads. The bounded `DIAG:` prefix records DMS, NAS, WDS and UIM protocol states and errors, with TLV lists limited to tags and lengths. Separate quotas cover NAS flag-merge counts, signal indication subscriptions, SIM identity availability flags and the DSD default data subscription enum. `APP:` reports the AppleIPAppender selector bitmask, enable state and call count. The `APP:` line adds a field in the form `uioctl=<count>[<hex commands>]` when an unsupported PDP ioctl occurs. The decimal count includes repeats and saturates at 2^32−1. The list retains the first eight distinct command numbers in encounter order. `TAIL:` follows the optional `TOP:` line and contains the last 64 QMI events in chronological order. After QMI traffic has been sent, removal of the last DMS server freezes that history until DMS returns. The startup trace and `TOP:` continue updating while the tail is frozen. `QMI:` holds the startup trace. `DIAG:` takes up to 12 generic WDS requests and 12 local or modem replies, excluding message `0x00af`. Data-call lifecycle messages `0x0020`, `0x0021`, `0x0022` and `0x002d` have reserved space for up to eight requests and eight replies. WDS requests show raw and filtered TLV tags and lengths, with shorter tag lists for the lifecycle messages. `TOP:` lists up to six message headers seen at least 25 times since boot, in descending count order.
++
++The live `RAD:` line follows `APP:` and updates independently of the startup quotas. For each NAS subscription, `4e` and `4d` count successful System Info indications and Get System Info responses. `lte` and `nr` use the order `srv/true_srv/pref/dom/cap/roam/forb`. The preferred data path flag (`pref`) comes from the third byte of the LTE status TLV `0x14` or NR status TLV `0x4c` (indication) / `0x4a` (response). The service capability (`cap`) comes from LTE System Info TLV `0x19` or NR System Info TLV `0x4d` (indication) / `0x4b` (response), with `-1` when its validity flag is clear. `dc` shows EN-DC availability and DCNR restriction. `t=[…]` shows the latest successful System Info message's TLV tags and lengths, up to 47 characters.
++
++`33` shows queued Set System Selection Preference requests, stripped requests acknowledged locally, and the latest modem error. The queued request updates `d` (service domain, `0x18`, u32), `m` (hex mode preference, `0x11`, u16), `e` (emergency mode, `0x10`, u8), `n` (automatic or manual selection, first byte of `0x16`) and `dur` (change duration, `0x17`, u8) only when the corresponding TLV is present with a usable length. Unseen values are `-1`. `d=[…]` retains the first six service-domain values in send order. `q=[…]` records the latest queued request's filtered TLV tags and lengths, up to 31 characters.
++
++On SM8750 Mav25, NAS `0x0033` respects the subscription's NR mode preference. When NR is allowed, the bridge changes NR Disable Mode from SA-disabled (`1`) to both SA and NSA enabled (`0`). If the host returns from LTE-only to NR without a Disable Mode after sending `3`, the bridge appends mode `0`. `RAD:` reports the requested, sent and reported Disable Mode in `nd`, the mode preference used for requests in `m33`, and the preference returned by NAS `0x0034` in `m34`. `ims` counts NAS `0x0073` responses and `0x0074` indications whose LTE or NR capability mask needed the IMS Voice bit restored.
++
++The bridge strips VOICE Dial Call TLVs `0x60` and `0x61`. WMS Raw Send requests that omit TLV `0x13` receive `0x13=0` to select NAS. `vd`, `ve` and `vi` report dial requests and errors, end requests and call status enums. `wms` reports raw sends, TLV insertions, successful replies, the latest error and the modem message ID. These counters and enums omit call handles and message payloads.
++
++The tag lists contain complete hexadecimal tag and decimal length pairs. `a5` counts WDS `0x00a5` indications across the bridge and reports the latest list in up to 31 characters. Counters saturate at 2^32−1. A NAS server change resets the snapshot. The compile-time buffer bound keeps the report prefix and at least 32 bytes of startup trace within 4608 bytes. The general `DIAG:` buffer uses 992 bytes, with 672 bytes reserved separately for WDS lifecycle entries and room for all 64 `TAIL:` events.
++
++Read `kern.xuanyuan_bb_tftp_err` for the total TFTP error count and the first distinct request rejections under the firmware and RFS namespaces. Each entry contains the numeric opcode, error code and a sanitized path of up to 64 characters. The table retains eight entries. The 512-byte sysctl emits as many complete entries as fit.
++
++On iOS 27.2, Mav25 NAS filtering removes Apple TLVs `0xa5`, `0xa8` and `0xd0`. The bridge logs and answers NAS `0x0003` and `0x0033` locally with success when filtering removes all of their TLVs. The bridge acknowledges UIM `0x006e` locally. It can use Slot 1 for GW primary or Slot 2 for GW secondary when the corresponding session is unassigned, there is no explicit mapping and the USIM is eligible for activation.
++
+ The bridge queues up to 1,024 frames per channel for ABM. Each channel logs queue depth and message headers for its first 32 dropped frames. Check queue drops during cold boot and registration.
+ 
+ Observe CommCenter's EF_ICCID and EF_IMSI reads. Convert their values to reading-order BCD and publish activation TLVs `0x42` and `0x43` so carrier matching receives both identifiers.
+@@ -57,10 +77,14 @@ The Coachz example displays IMEI, ICCID and modem firmware with its factory FSG.
+ 
+ `coachz_bb_pdp.cpp`, included by `coachz_baseband.cpp`, registers `pdp_ip0` through `pdp_ip3` for QMAP muxes 1 through 4 with MTU 1492. WDS bind, IP-family, start, stop and status replies control each family independently. Supply `coachz_modem_data_send` and `coachz_modem_data_receiver` from `QcomBaseband.h` on the QRTR/IPA owner thread; the Coachz adapter implements both. Register `PF_INET` and `PF_INET6` protocol plumbers on the interface so CommCenter can reattach a family after it unloads the old context; the initial attach uses the same callback. Verify IPv4 and IPv6 separately, including disconnect of one family while the other remains active.
+ 
++The PDP interface reports an MTU range of 1280–1492 and accepts multicast add and delete ioctls. Where XNU exposes congestion ioctls, the driver tracks congestion per interface. On SM8750, applying an address sets both `IFF_UP` and `IFF_RUNNING`.
++
+ `coachz_bb_esim.h` discovers real eUICC slots and carries VINYL Tape through ISD-R logical-channel APDUs. Preserve capability TLV `0x21` in card-status replies and indications. Legacy GetCsn returns `0x204` to complete native driver initialization; EID/capability requests read TLV `0x01`, and Tape results use an 11-byte header.
+ 
+ Challenge, authentication and download preparation retain the owning client's channel. Terminal operations, errors, disconnect and 180 seconds of inactivity close it and restore the original slot mapping. Recovery queries return an empty record set. A four-entry read-only ES10 cache answers repeated queries without a physical-slot switch; state-changing card commands clear it. The host models pass. Coachz shows eSIM in Settings with an incomplete page; profile provisioning remains unverified. Test cellular traffic with a SIM that has an active data plan.
+ 
++On the SM8750 Mav25 adapter, DPM uses AP-to-modem endpoint 16 as modem RX and modem-to-AP endpoint 23 as modem TX. The bridge negotiates raw IP and prefers QMAPv5, then QMAPv4 and QMAP. The board supplies the IPA/GSI v5.5 packet path. The read-only `coachz_baseband_get_data_state` API reports negotiation and PDP state without subscriber identities or addresses. The hardware mapping and Wi-Fi-off 5G data path require device verification. On Xuanyuan, the bridge rewrites existing endpoint TLVs in WDS Bind Data Port (`0x0089`) and WDA Set Capability (`0x0030`). PDP TX requeues packets on transient IPA backpressure. The `XGPU XBB` diagnostics report bounded WDS, DPM/WDA and endpoint metadata, plus PDP family-mask changes.
++
+ ## 5. Build and record {#build}
+ 
+ Add `QcomBaseband` to the device's existing component selection. Its normal archive command is `component:QcomBaseband`. For the Coachz IPA adapter, use `build-qcom-baseband.py --coachz` in the kernel archive recipe.
+diff --git a/docs/porting/bluetooth.md b/docs/porting/bluetooth.md
+index 25c3c80..f438b53 100644
+--- a/docs/porting/bluetooth.md
++++ b/docs/porting/bluetooth.md
+@@ -102,9 +102,24 @@ The tool stages signed BlueTool, `bluetoothd` and `QcaBTType0.dylib` with the fi
+ `patches/xnu-12377/sheng-bluetooth-runtime.patch` mounts them over `/usr/lib` and `/usr/sbin`.
+ `audio_system_plugins` keeps the Bluetooth HAL plug-in visible through the audio overlay.
+ 
+-The adapter is locked to one `bluetoothd` hash. For another OS build, follow
+-[native-ios27.md](https://github.com/UniXNU/QcaBluetooth/blob/22ff97f93416452335bb61badb14c762da653487/native-ios27.md)
+-and locate its patch sites again.
++The native adapter selects a profile by the SHA-256 of the original
++`bluetoothd` from the IPSW. The supported profiles are sheng iPadOS 27.0.1
++(`24A446`) and xuanyuan iOS 27.2 (`24B119`). For another OS build, locate and
++verify the patch sites before adding a profile.
++[Native stack guide](https://github.com/UniXNU/QcaBluetooth/blob/22ff97f93416452335bb61badb14c762da653487/native-ios27.md)
++
++For the xuanyuan workspace, run the standalone Bluetooth build from PowerShell
++after preparing the original binaries and firmware in `bt-assets-24B119`.
++
++```powershell
++wsl.exe -d UniXNU-D -u root -- python3 /mnt/d/unixnu/work-24B119/build_bt_unified.py
++```
++
++The script publishes the Bluetooth kernel archive and user-space artifacts in
++`bt-24B119-unified` in the WSL workspace. Its `bt-build-report.json` records
++the verified firmware inputs and host build checks. Host emulation
++exercises the `bluetoothd` patch. Controller startup, discovery and pairing
++require device testing after integrating the artifacts into a boot image.
+ 
+ Pairing keys need the keychain, which needs [AppleKeyStoreState](/porting/platform#block-and-os-services).
+ The board returns `/chosen/unique-chip-id` through `native_aks_device_id`.
+diff --git a/docs/zh/porting/baseband.md b/docs/zh/porting/baseband.md
+index 91e1460..289db5b 100644
+--- a/docs/zh/porting/baseband.md
++++ b/docs/zh/porting/baseband.md
+@@ -41,6 +41,26 @@ SC7180 通过 GLINK/QRTR 传输 QMI，桥接层在其上向 iOS 发布苹果 PCI
+ 5. 将苹果固件打包并挂载到 ABM、BBUpdater 读取的位置。示例的 SAHARA 端点接收这段启动交互，高通 modem 继续运行自己的固件。
+ 6. 发布 CommCenter 需要的 PDP 管理服务，分别检查 ABM 启动、QMUX 客户端、SIM 状态、modem 身份和设置中的蜂窝网络页面。
+ 
++Mav25 目标通过 ADT 的 `/baseband` 节点启用桥接层。QRTR 就绪后，在传输工作线程调用 `coachz_baseband_set_bootstage(2)`，更新 AppleBasebandPCIControl 的 32 位 `bootstage` 属性并通知客户端。控制服务、18 个 PCI 通道和 PDP 管理服务都挂在 `AppleBasebandPCI` 下。桥接层转发标准 QMI，过滤已知的苹果 NAS/WDS 私有 TLV，在本地应答部分苹果私有请求，并提供 BSP 激活状态。`coachz_baseband_get_stats` 提供服务可用性、流量计数、PDP 接口数、SIM 卡槽在位和就绪状态，以及 GW 配置会话与卡槽的映射。
++
++QMUX 桥接层支持 192 个客户端。在 SM8750 Mav25 上，主机 NAS 客户端按订阅 0 和 1 共享 QRTR 端口 `0x41c0` 和 `0x41c1`。BindSubscription 成功后，同一订阅的后续绑定请求由桥接层在本地应答。应答返回发起请求的 QMUX 客户端，指示消息分发给同一订阅下的活跃客户端。释放主机客户端时保留共享端口。NAS 服务端变更时清除绑定和未完成的事务。 并发绑定中，后到的失败应答不会撤销已成功的绑定。桥接层按订阅保留 NAS `0x0003` 的标准单字节指示标志。请求成功入队后才记录启用标志，后续客户端的禁用标志不会清除已启用的标志。NAS 服务端变更或最后一个主机客户端离开该订阅时，清除相应记录。
++
++在 Xuanyuan 上，可通过 `kern.xuanyuan_bb_qmi` 查看计数和 SIM 卡槽映射，通过 `kern.xuanyuan_bb_qmi_log` 查看启动时及最近的 QMI 通信。跟踪仅记录请求、应答、指示消息和 CTL 客户端分配失败的服务 ID、消息 ID、消息类型及 QMI 错误码，不包含订户信息或消息载荷。有容量上限的 `DIAG:` 前缀记录 DMS、NAS、WDS 和 UIM 的协议状态及错误码，TLV 列表仅显示标签和长度。另有限额记录 NAS 标志合并次数、信号指示的订阅编号、SIM 标识是否已读取及 DSD 默认数据订阅枚举。`APP:` 记录 AppleIPAppender 的选择器位掩码、启用状态和调用次数。 遇到不支持的 PDP ioctl 时，`APP:` 行会增加 `uioctl=<次数>[<十六进制命令>]` 字段。十进制次数包含重复调用，最大为 2^32−1。列表按首次出现顺序保留前八种命令。可选的 `TOP:` 行后面是 `TAIL:`，按时间先后列出最近 64 个 QMI 事件。已有 QMI 发送记录时，最后一个 DMS 服务消失会冻结该序列，直至 DMS 重新上线。冻结期间仍会更新 `TOP:` 及启动跟踪。`QMI:` 保留启动序列。`DIAG:` 对普通 WDS 消息最多记录 12 条请求和 12 条本地或调制解调器应答，并跳过消息 `0x00af`。数据呼叫生命周期消息 `0x0020`、`0x0021`、`0x0022`、`0x002d` 有独立空间，各最多保留 8 条请求和 8 条应答。WDS 请求仅显示过滤前后的 TLV 标签和长度，数据呼叫诊断使用更短的标签列表。`TOP:` 最多列出六组在本次启动期间累计出现至少 25 次的消息头，并按次数降序排列。
++
++实时 `RAD:` 行紧跟 `APP:`，独立于启动诊断配额更新。每个 NAS 订阅的 `4e` 和 `4d` 分别统计成功的 System Info 指示与 Get System Info 应答。`lte` 和 `nr` 按 `srv/true_srv/pref/dom/cap/roam/forb` 顺序显示。首选数据路径标志（`pref`）取自 LTE 状态 TLV `0x14` 或 NR 状态 TLV `0x4c`（指示）/ `0x4a`（应答）的第三个字节。服务能力（`cap`）取自 LTE System Info TLV `0x19` 或 NR System Info TLV `0x4d`（指示）/ `0x4b`（应答），有效标志为零时显示 `-1`。`dc` 显示 EN-DC 可用状态及 DCNR 限制。`t=[…]` 显示最近一次成功的 System Info 消息的 TLV 标签和长度，最多 47 个字符。
++
++`33` 依次显示 Set System Selection Preference 已入队请求数、剥离后在本地应答的请求数，以及最近一次调制解调器应答的错误码。入队请求仅在对应 TLV 存在且长度有效时更新 `d`（服务域，`0x18`，u32）、`m`（十六进制模式偏好，`0x11`，u16）、`e`（紧急模式，`0x10`，u8）、`n`（自动或手动选网，`0x16` 的首字节）和 `dur`（变更持续时间，`0x17`，u8）。尚未收到的值显示为 `-1`。`d=[…]` 按发送顺序保留最先六个服务域值。`q=[…]` 显示最近一次入队请求过滤后的 TLV 标签和长度，最多 31 个字符。
++
++在 SM8750 Mav25 上，NAS `0x0033` 遵循当前订阅的 NR 模式首选项。允许 NR 时，桥接层将 NR Disable Mode 从禁用 SA（`1`）改为同时启用 SA 和 NSA（`0`）。若此前已发送 `3`，主机从仅 LTE 切回 NR 时未附带 Disable Mode，桥接层会追加模式 `0`。`RAD:` 的 `nd` 依次显示请求值、发送值和基带返回值。`m33` 显示请求使用的模式首选项，`m34` 显示 NAS `0x0034` 返回的模式首选项。`ims` 统计需要为 LTE 或 NR 能力掩码恢复 IMS Voice 位的 NAS `0x0073` 应答和 `0x0074` 指示。
++
++桥接层滤除 VOICE Dial Call 的 TLV `0x60` 和 `0x61`。WMS Raw Send 缺少 TLV `0x13` 时，桥接层追加 `0x13=0` 以选择 NAS。`vd`、`ve` 和 `vi` 分别提供拨号请求与错误、挂断请求和通话状态枚举。`wms` 提供发送数、TLV 追加数、成功应答数、最近一次错误和基带消息 ID。诊断字段只保留计数和枚举，不含电话号码或短信内容。
++
++标签列表仅包含完整的十六进制标签与十进制长度。`a5` 统计桥接层收到的 WDS `0x00a5` 指示，并以最多 31 个字符显示最近一次的标签列表。计数上限为 2^32−1。NAS 服务端变更时重置快照。编译期容量检查保证报告前缀及至少 32 字节的启动跟踪可容纳在 4608 字节内。通用 `DIAG:` 缓冲区占 992 字节，另有 672 字节供 WDS 呼叫生命周期记录使用，并为全部 64 条 `TAIL:` 事件保留空间。
++
++通过 `kern.xuanyuan_bb_tftp_err` 可查看 TFTP 错误总数，以及固件和 RFS 命名空间中最先出现的不同请求拒绝记录。每条记录包含操作码、错误码和最多 64 个字符的净化路径。表内保留八条记录，512 字节的 sysctl 在容量内输出完整条目。
++
++在 iOS 27.2 上，Mav25 NAS 桥会滤除 Apple TLV `0xa5`、`0xa8` 和 `0xd0`。当 NAS `0x0003` 或 `0x0033` 请求中的 TLV 全部被滤除时，桥会记录请求并在本地返回成功。UIM `0x006e` 在本地返回成功。若 GW 会话尚未分配，且卡状态表明已检测到可激活的 USIM，桥可将卡槽 1 或 2 分别用于主或次 GW 会话。
++
+ 桥接层每通道为 ABM 暂存最多 1024 帧；每通道前 32 次丢帧记录队列深度与消息头。冷启动和注册时检查丢帧计数。
+ 
+ 观察 CommCenter 的 EF_ICCID 与 EF_IMSI 读取，将卡内数据转换为阅读顺序的 BCD，通过激活 TLV `0x42` 与 `0x43` 提供给运营商匹配流程。
+@@ -57,10 +77,14 @@ Coachz 使用原厂 FSG 后显示 IMEI、ICCID 和 modem 固件。有效 SIM 已
+ 
+ `coachz_bb_pdp.cpp` 由 `coachz_baseband.cpp` 包含，为 QMAP mux 1 至 4 注册 `pdp_ip0` 至 `pdp_ip3`，MTU 为 1492。WDS 绑定、IP family、启动、停止与状态应答分别控制各地址族。在 QRTR/IPA 所属线程实现 `QcomBaseband.h` 中的 `coachz_modem_data_send` 与 `coachz_modem_data_receiver`；Coachz 适配器已提供两者。接口需注册 `PF_INET` 与 `PF_INET6` 的 protocol plumber，使 CommCenter 卸载旧上下文后能重新挂接地址族，初始挂接复用同一回调。分别验证 IPv4、IPv6，以及停止一个地址族后另一个仍能通信。
+ 
++PDP 接口报告 1280–1492 的 MTU 范围，并接受添加和删除组播地址的 ioctl。如果 XNU 提供拥塞 ioctl，驱动会按接口记录拥塞状态。在 SM8750 上，设置地址时会同时置位 `IFF_UP` 和 `IFF_RUNNING`。
++
+ `coachz_bb_esim.h` 发现真实 eUICC 卡槽，将 VINYL Tape 请求转为 ISD-R 逻辑通道上的 APDU。卡状态应答与指示都保留能力 TLV `0x21`；旧版 GetCsn 返回 `0x204`，完成原版驱动初始化。EID 与能力请求读取 TLV `0x01`，Tape 结果使用 11 字节头。
+ 
+ 挑战、认证与下载准备共用所属客户端的通道。终结操作、错误、客户端断开或空闲 180 秒后关闭通道并恢复原卡槽映射。会话恢复查询返回空记录集。四项只读 ES10 缓存复用重复查询的卡片应答，命中时保持物理卡槽映射，状态变更指令清除缓存。主机模型已通过。Coachz 的设置中已出现 eSIM，页面显示仍需完善，profile 开通仍待实机验证。使用已开通数据套餐的 SIM 卡验证蜂窝数据收发。
+ 
++SM8750 的 Mav25 适配器为 DPM 使用 AP 上行端点 16（modem RX）和 AP 下行端点 23（modem TX）。桥接层协商 raw IP，依次尝试 QMAPv5、QMAPv4 和 QMAP。板级实现 IPA/GSI v5.5 数据通路。只读接口 `coachz_baseband_get_data_state` 提供协商状态和 PDP 状态，不包含订户标识或地址。硬件映射和关闭 Wi-Fi 后的 5G 数据通路仍须实机验证。在 Xuanyuan 上，桥接层改写 WDS Bind Data Port（`0x0089`）和 WDA Set Capability（`0x0030`）中已有的端点 TLV。IPA 暂时拥塞时，PDP 将待发送的数据包重新入队。`XGPU XBB` 诊断对 WDS、DPM/WDA 和端点日志设有条数上限，并记录 PDP 地址族位掩码的变化。
++
+ ## 5. 构建与记录 {#build}
+ 
+ 将 `QcomBaseband` 加入设备已有的组件选择。普通归档命令为 `component:QcomBaseband`；Coachz 的 IPA 接线使用内核归档命令 `build-qcom-baseband.py --coachz`。
+diff --git a/docs/zh/porting/bluetooth.md b/docs/zh/porting/bluetooth.md
+index d892af9..fe79d24 100644
+--- a/docs/zh/porting/bluetooth.md
++++ b/docs/zh/porting/bluetooth.md
+@@ -98,9 +98,22 @@ bluetooth_target = "ios27"
+ `patches/xnu-12377/sheng-bluetooth-runtime.patch` 把它们挂载到 `/usr/lib` 和 `/usr/sbin`。
+ `audio_system_plugins` 让蓝牙 HAL 插件穿过音频覆盖层后仍然可见。
+ 
+-适配器锁定到一个 `bluetoothd` 哈希。其他 OS 版本按
+-[native-ios27.md](https://github.com/UniXNU/QcaBluetooth/blob/22ff97f93416452335bb61badb14c762da653487/native-ios27.md)
+-重新定位补丁位置。
++原生适配器根据 IPSW 中原版 `bluetoothd` 的 SHA-256 选择配置。目前支持 sheng 的
++iPadOS 27.0.1（`24A446`）和 xuanyuan 的 iOS 27.2（`24B119`）。为其他 OS 版本添加配置前，
++需要重新定位并验证补丁位置。
++[原生协议栈指南](https://github.com/UniXNU/QcaBluetooth/blob/22ff97f93416452335bb61badb14c762da653487/native-ios27.md)
++
++在 xuanyuan 工作区的 `bt-assets-24B119` 准备好原版二进制文件和固件后，
++从 PowerShell 运行独立蓝牙构建。
++
++```powershell
++wsl.exe -d UniXNU-D -u root -- python3 /mnt/d/unixnu/work-24B119/build_bt_unified.py
++```
++
++脚本将蓝牙内核归档和用户态产物写入 WSL 工作区的 `bt-24B119-unified`。
++其中的 `bt-build-report.json` 记录已校验的固件输入和主机端构建检查。
++主机仿真验证 `bluetoothd` 补丁。将产物集成到启动镜像后，还需在真机上验证
++控制器启动、扫描和配对。
+ 
+ 配对密钥依赖钥匙串，钥匙串依赖 [AppleKeyStoreState](/zh/porting/platform#block-and-os-services)。
+ 板级代码通过 `native_aks_device_id` 返回 `/chosen/unique-chip-id`。
+diff --git a/patches/xnu-12377/native-4k-signature-hash-cache.patch b/patches/xnu-12377/native-4k-signature-hash-cache.patch
+index 9fb1706..f75d779 100644
+--- a/patches/xnu-12377/native-4k-signature-hash-cache.patch
++++ b/patches/xnu-12377/native-4k-signature-hash-cache.patch
+@@ -54,7 +54,7 @@ index 79bf0cb7..b5ef6a71 100644
+  	/*
+  	 * The vnode_lock, linked list traversal, and marking of the memory object as
+  	 * signed can all be blocking operations. Compute a PAC over the tmp_blob.
+-@@ -5834,6 +5856,145 @@ ubc_get_cs_mtime(
++@@ -5834,6 +5856,153 @@ ubc_get_cs_mtime(
+  
+  unsigned long cs_validate_page_no_hash = 0;
+  unsigned long cs_validate_page_bad_hash = 0;
+@@ -95,6 +95,14 @@ index 79bf0cb7..b5ef6a71 100644
+ +	if (blob->csb_hash_pageshift <= PAGE_SHIFT) {
+ +		return 0;
+ +	}
+++#if DEVELOPMENT || DEBUG
+++	code_signing_config_t cs_config = 0;
+++
+++	code_signing_configuration(NULL, &cs_config);
+++	if (cs_config & CS_CONFIG_INTEGRITY_SKIP) {
+++		return 0;
+++	}
+++#endif
+ +	if (PAGE_SHIFT != 12 || blob->csb_hash_pageshift != 14 || cd == NULL || md == NULL ||
+ +	    md->cs_size == 0 || md->cs_size > CS_HASH_MAX_SIZE ||
+ +	    md->cs_digest_size > CS_HASH_MAX_SIZE || blob->csb_base_offset < 0 ||
+@@ -200,7 +208,7 @@ index 79bf0cb7..b5ef6a71 100644
+  static boolean_t
+  cs_validate_hash(
+  	struct cs_blob          *blobs,
+-@@ -5856,6 +6017,7 @@ cs_validate_hash(
++@@ -5856,6 +6025,7 @@ cs_validate_hash(
+  	size_t                  size;
+  	off_t                   codeLimit = 0;
+  	const char              *lower_bound, *upper_bound;
+@@ -208,7 +216,7 @@ index 79bf0cb7..b5ef6a71 100644
+  	vm_offset_t             kaddr, blob_addr;
+  
+  	/* retrieve the expected hash */
+-@@ -5892,15 +6054,31 @@ cs_validate_hash(
++@@ -5892,15 +6062,31 @@ cs_validate_hash(
+  			if (hashtype->cs_digest_size > sizeof(actual_hash)) {
+  				panic("hash size too large");
+  			}
+@@ -248,7 +256,7 @@ index 79bf0cb7..b5ef6a71 100644
+  			if (hash != NULL) {
+  				bcopy(hash, expected_hash, hashtype->cs_size);
+  				found_hash = TRUE;
+-@@ -5930,7 +6108,7 @@ cs_validate_hash(
++@@ -5930,7 +6116,7 @@ cs_validate_hash(
+  	} else {
+  		*tainted = 0;
+  
+diff --git a/scripts/build-adreno-metal-bridge.py b/scripts/build-adreno-metal-bridge.py
+index d74095b..fcfe4a1 100644
+--- a/scripts/build-adreno-metal-bridge.py
++++ b/scripts/build-adreno-metal-bridge.py
+@@ -47,6 +47,7 @@ PATCHES = [ROOT / 'drivers/AdrenoMetal/bridge/patches' / name for name in [
+     '0013-runtime-m49-over-seed-audit-fixes.patch',
+     '0014-runtime-m65-compact-descriptor-pool-and-slabs.patch',
+     '0096-consumer-worker-start.patch',
++    '0097-shared-memory-wc-fallback.patch',
+ ]]
+ 
+ 
+@@ -99,6 +100,9 @@ assemble_fixture(ROOT / 'drivers/AdrenoMetal/shaders/scanout_convert.ll', scanou
+ # Two-plane YCbCr IOSurface conversion kernel (NativeMetalYCbCr.rs).
+ ycbcr_air = out / 'ycbcr_convert.air'
+ assemble_fixture(ROOT / 'drivers/AdrenoMetal/shaders/ycbcr_convert.ll', ycbcr_air)
++# Rotated framebuffer IOSurface conversion kernel (NativeMetalRotation.rs).
++rotate_air = out / 'rotate_surface.air'
++assemble_fixture(ROOT / 'drivers/AdrenoMetal/shaders/rotate_surface.ll', rotate_air)
+ manifest = out / 'Cargo.toml'
+ manifest.write_text('\n'.join([
+     '[package]', 'name = "adreno-metal-bridge"', 'version = "0.1.0"', 'edition = "2024"', 'rust-version = "1.98"', '[workspace]',
+@@ -138,10 +142,11 @@ identity = dict(target=args.target, translator=PIN, source_tree=states[-1], comp
+                     'runtime_examples': SOURCE / 'crates/metal2vulkan-validation/fixtures/public/examples/runtime_examples.ll',
+                     'function_constant': SOURCE / 'crates/metal2vulkan-validation/fixtures/public/kernel_function_constant_gate_fold.ll',
+                     'scanout': ROOT / 'drivers/AdrenoMetal/shaders/scanout_convert.ll',
+-                    'ycbcr': ROOT / 'drivers/AdrenoMetal/shaders/ycbcr_convert.ll'}.items()})
++                    'ycbcr': ROOT / 'drivers/AdrenoMetal/shaders/ycbcr_convert.ll',
++                    'rotate': ROOT / 'drivers/AdrenoMetal/shaders/rotate_surface.ll'}.items()})
+ final = out / args.target / 'libadreno_metal_bridge.a'
+ final.parent.mkdir(exist_ok=True)
+-env = dict(os.environ, NMB_COMPONENT_ID=component_id, NMB_RUNTIME_ID=runtime_id, NMB_FIXTURE_AIR=str(air), NMB_FC_AIR=str(fc_air), NMB_SCANOUT_AIR=str(scanout_air), NMB_YCBCR_AIR=str(ycbcr_air), IPHONEOS_DEPLOYMENT_TARGET='27.0' if args.target == 'ios27' else '17.0', MACOSX_DEPLOYMENT_TARGET='27.0' if args.target == 'macos27' else '14.0')
++env = dict(os.environ, NMB_COMPONENT_ID=component_id, NMB_RUNTIME_ID=runtime_id, NMB_FIXTURE_AIR=str(air), NMB_FC_AIR=str(fc_air), NMB_SCANOUT_AIR=str(scanout_air), NMB_YCBCR_AIR=str(ycbcr_air), NMB_ROTATE_AIR=str(rotate_air), IPHONEOS_DEPLOYMENT_TARGET='27.0' if args.target == 'ios27' else '17.0', MACOSX_DEPLOYMENT_TARGET='27.0' if args.target == 'macos27' else '14.0')
+ if ARM64E:
+     env['RUSTC_BOOTSTRAP'] = '1'
+ if args.check_only:
+diff --git a/scripts/build-adreno-metal-plugin.py b/scripts/build-adreno-metal-plugin.py
+index 0443894..ab9b9c1 100644
+--- a/scripts/build-adreno-metal-plugin.py
++++ b/scripts/build-adreno-metal-plugin.py
+@@ -110,7 +110,9 @@ exe = code_dir / 'NativeAdrenoMetal'
+ # render server's sandbox may refuse to read the list file beside the bundle, and the plugin then primes from this copy (PrimeShaders.h).
+ PRIME_LIST = ROOT / 'build/prime-list.txt'
+ prime_section = [f'-Wl,-sectcreate,__DATA,__primelist,{PRIME_LIST}'] if PRIME_LIST.is_file() and not MACOS else []
+-subprocess.run([*(['xcrun', 'clang++'] + base[2:]), '-std=c++17', '-fobjc-arc', '-Wno-deprecated-declarations', '-bundle',
++ios27_compat = ['-Wno-unused-but-set-global', '-include', ROOT / 'local-tools/metal-tools/ios18_metal_compat.h'] if args.target == 'ios27' else []
++subprocess.run([*(['xcrun', 'clang++'] + base[2:]), '-std=c++17', '-fobjc-arc', '-Wno-deprecated-declarations',
++                *ios27_compat, '-bundle',
+                 '-I', ROOT / 'drivers/Adreno740', '-I', ROOT / 'kits/AdrenoPM4', '-I', VULKAN_INCLUDE, '-I', ROOT / 'build/turnip-smoke',
+                 '-x', 'objective-c++', ROOT / 'drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm',
+                 ROOT / 'drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm', '-x', 'none', pm4, BRIDGE,
+diff --git a/scripts/build-fileset-release-reference.py b/scripts/build-fileset-release-reference.py
+index 2e87000..a3098ca 100644
+--- a/scripts/build-fileset-release-reference.py
++++ b/scripts/build-fileset-release-reference.py
+@@ -9,6 +9,7 @@ import argparse
+ import fnmatch
+ from pathlib import Path
+ import subprocess
++import sys
+ 
+ 
+ def file_hash(path):
+@@ -99,6 +100,9 @@ def main():
+         'environment': {name: value for name, value in os.environ.items()
+                         if name.startswith(('XNU_', 'RC_', 'CCC_')) or name in ('CC', 'CXX', 'LD')},
+     }
++    for variable in ('XNU_REFERENCE_LD', 'XNU_REFERENCE_LIBLTO', 'XNU_REFERENCE_NM'):
++        if os.environ.get(variable):
++            inputs[variable] = file_hash(Path(os.environ[variable]))
+     if reusable(final, cache_record, inputs):
+         print(f'reference inputs and digest match ({mode}): {final}')
+         return
+@@ -125,6 +129,14 @@ def main():
+     env = dict(os.environ, KERNEL_SDKROOT=str(sdk),
+                XNU_AVAILABILITY_PL=str(sdk/'usr/local/libexec/availability.pl'))
+     flags = '-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -DXNU_NATIVE_PAN=1 -DXNU_SOURCE_CORECRYPTO14=1 -DXNU_BOOT_PROGRESS=0'
++    reference_ld = os.environ.get('XNU_REFERENCE_LD')
++    reference_lto = os.environ.get('XNU_REFERENCE_LIBLTO')
++    reference_nm = os.environ.get('XNU_REFERENCE_NM')
++    lto_flags = f'-miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100'
++    if sys.platform.startswith('linux') and options.lto:
++        if not all((reference_ld, reference_lto, reference_nm)):
++            raise SystemExit('Linux LTO requires XNU_REFERENCE_LD, XNU_REFERENCE_LIBLTO and XNU_REFERENCE_NM')
++        lto_flags += f' --ld-path={reference_ld} -Wl,-lto_library,{reference_lto}'
+     args = ['make','-C',str(source),'build','SDKROOT=iphoneos',
+         'ARCH_CONFIGS=ARM64','MACHINE_CONFIGS=BCM2837','KERNEL_CONFIGS=RELEASE',
+         'ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e','LARGE_MEMORY_DEFINE=-UARM_LARGE_MEMORY',
+@@ -134,13 +146,22 @@ def main():
+         f'RC_DARWIN_KERNEL_VERSION={os.environ.get("UNIXNU_XNU_DARWIN", "25.5.0")}',
+         f'RC_ProjectSourceVersion={os.environ.get("UNIXNU_XNU_VERSION", "12377.121.6")}',
+         f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',
+-        f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100',
++        f'LDFLAGS_KERNEL_LTO={lto_flags}',
+         f'CFLAGS_EXTRA={flags}',
+         'copyio.o_CFLAGS_ADD=-march=armv8.1-a','pcb.o_CFLAGS_ADD=-march=armv8.1-a',
+         'LD_KERNEL_ARCHIVES='+' '.join([f'-L{sdk}/usr/local/lib/kernel','-lfirehose_kernel',
+                                         *map(str,archives),*(f'-Wl,-force_load,{p}' for p in forced)]),
+         'XNU_EXTERNAL_KERNEL_ARCHIVES='+' '.join(map(str,archives+forced)),
+         f'OBJROOT={output}/{mode}-obj',f'SYMROOT={output}/{mode}-sym',f'DSTROOT={output}/{mode}-dst']
++    if sys.platform.startswith('linux'):
++        # The same host settings used by the native XNU build.
++        cpus = str(len(os.sched_getaffinity(0)))
++        env.update(PLATFORM='iPhoneOS', HOST_CC=str(Path(env['CLT_PREFIX']) / 'bin/xnu-host-cc'),
++                   MIGCOM=str(Path(env['CLT_PREFIX']) / 'libexec/migcom'))
++        args += ['TIGHTBEAMC=tightbeamc-not-supported', 'BUILD_DSYM=0',
++                 'HOST_OS_VERSION=0', f"MEMORY_SIZE={os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')}",
++                 f'SYSCTL_HW_PHYSICALCPU={cpus}', f'SYSCTL_HW_LOGICALCPU={cpus}',
++                 f'LD_KERNEL_LIBS={sdk}/usr/local/lib/kernel/libcc_kext.a']
+     (output/f'{mode}-command.json').write_text(json.dumps(args,indent=2)+'\n')
+     with (output/f'{mode}-build.log').open('w') as log:
+         result = subprocess.run(args,cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
+@@ -164,9 +185,10 @@ def main():
+     # and its file list is what names the objects that were built).
+     objects = linked_objects(output / f'{mode}-obj/RELEASE_ARM64_BCM2837', options.lto)
+     objects += list(map(str, archives + forced))
++    nm = [reference_nm] if reference_nm else ['xcrun', 'nm']
+     names = set()
+     for i in range(0, len(objects), 100):
+-        listed = subprocess.run(['xcrun', 'nm', '-gUj', *objects[i:i + 100]], capture_output=True, text=True, check=True)
++        listed = subprocess.run([*nm, '-gUj', *objects[i:i + 100]], capture_output=True, text=True, check=True)
+         names.update(symbol for symbol in listed.stdout.splitlines() if symbol.startswith('_') and ' ' not in symbol)
+     removed = []
+     for filename in ('Private.exports', 'Private.arm64.exports'):
+diff --git a/scripts/build-turnip-darwin.py b/scripts/build-turnip-darwin.py
+index 62e2e0b..31ebed4 100644
+--- a/scripts/build-turnip-darwin.py
++++ b/scripts/build-turnip-darwin.py
+@@ -73,8 +73,8 @@ if args.target in ('ios', 'ios27', 'macos27'):
+         % (find('clang'), find('clang++'), find('clang'), find('ar'), find('strip')) +
+         "[host_machine]\nsystem = 'darwin'\ncpu_family = 'aarch64'\ncpu = 'arm64'\nendian = 'little'\n"
+         "[properties]\nneeds_exe_wrapper = true\n[built-in options]\n" +
+-        ''.join('%s = %r\n' % (k, flags) for k in ('c_args', 'cpp_args', 'objc_args', 'c_link_args', 'cpp_link_args',
+-                                                    'objc_link_args')))
++        ''.join('%s = %r\n' % (k, flags + (['-Wl,-fixup_chains'] if k.endswith('_link_args') else [])) for k in
++                ('c_args', 'cpp_args', 'objc_args', 'c_link_args', 'cpp_link_args', 'objc_link_args')))
+     setup += ['--cross-file', cross]
+     # Release with NDEBUG for the tablet: Mesa's default debugoptimized keeps assertions and NIR validation after
+     # every pass, which the tablet's pipeline makings paid for (int-143: 58 pipeline states took 68 s). The host
+diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
+index 394299b..ffd51ff 100755
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -603,6 +603,7 @@ fi
+ if [ "${XNU_SOURCE_CORECRYPTO14:-0}" = 1 ]; then
+   EXTRA_CFLAGS="$EXTRA_CFLAGS -DXNU_SOURCE_CORECRYPTO14=1"
+ fi
++EXTRA_LINK_ARCHIVES=
+ if [ "${XNU_SOURCE_CORECRYPTO14:-0}" = 1 ] && [ "$BOOTSTRAP" = 0 ]; then
+   CRYPTO_ARCHIVE=$ROOT/build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a
+   test -f "$CRYPTO_ARCHIVE"
+@@ -790,10 +791,33 @@ PY_BINDINGS
+     KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES -Wl,-force_load,$ROOT/build/boot-progress/libBootProgress.a"
+     KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $ROOT/build/boot-progress/libBootProgress.a"
+   fi
+-  KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES ${XNU_EXTRA_LD_ARCHIVES:-}"
++  EXTRA_LINK_ARCHIVES=${XNU_EXTRA_LD_ARCHIVES:-}
++  KERNEL_EXTRA_ARCHIVES="$KERNEL_EXTRA_ARCHIVES $EXTRA_LINK_ARCHIVES"
++  if [[ -n "$EXTRA_LINK_ARCHIVES" ]]; then
++    read -r -a extra_link_options <<< "$EXTRA_LINK_ARCHIVES"
++    for option in "${extra_link_options[@]}"; do
++      case "$option" in
++        -Wl,-force_load,/*.a) archive=${option#-Wl,-force_load,} ;;
++        /*.a) archive=$option ;;
++        *) continue ;;
++      esac
++      KERNEL_ARCHIVE_DEPENDENCIES="$KERNEL_ARCHIVE_DEPENDENCIES $archive"
++    done
++  fi
+   EXTRA_MAKE_ARGS+=("LD_KERNEL_ARCHIVES=$KERNEL_EXTRA_ARCHIVES")
+   EXTRA_MAKE_ARGS+=("XNU_EXTERNAL_KERNEL_ARCHIVES=$KERNEL_ARCHIVE_DEPENDENCIES")
+ fi
++# XNU's .LDFLAGS stamp omits LD_KERNEL_ARCHIVES. A different archive can
++# predate the current kernel, so invalidate the actual link target on option changes.
++KERNEL_LINK_DIR="$ROOT/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
++EXTRA_LINK_STAMP="$KERNEL_LINK_DIR/.extra-link-archives"
++if [[ -n "$EXTRA_LINK_ARCHIVES" || -e "$EXTRA_LINK_STAMP" ]]; then
++  if ! cmp -s -- "$EXTRA_LINK_STAMP" <(printf '%s\n' "$EXTRA_LINK_ARCHIVES"); then
++    mkdir -p -- "$KERNEL_LINK_DIR"
++    rm -f -- "$KERNEL_LINK_DIR/mach.development.bcm2837.unstripped.noctf"
++    printf '%s\n' "$EXTRA_LINK_ARCHIVES" > "$EXTRA_LINK_STAMP"
++  fi
++fi
+ python3 - "${XNU_NATIVE_AES:-0}" "${XNU_NATIVE_AES_ARCHIVE:-$ROOT/build/software-aes/libSoftwareAES.a}" \
+   "${XNU_NATIVE_VIRTIO_BLOCK:-0}" "${XNU_NATIVE_VIRTIO_BLOCK_ARCHIVE:-$ROOT/build/virtio-mmio-block/libVirtioMmioBlock.a}" \
+   "$OWNER_ROOT_PROBE" "${XNU_VERIFIED_ROOT_ARCHIVE:-$ROOT/build/verified-root-xnu/libVerifiedRootProbe.a}" \
+@@ -832,6 +856,14 @@ if not stamp.exists() or stamp.read_text() != identity:
+     stamp.write_text(identity)
+ PY
+ EXTRA_CFLAGS="$EXTRA_CFLAGS -DXNU_BOOT_PROGRESS=$BOOT_PROGRESS"
++if [ -n "${UNIXNU_ARM64E_KERNEL_LINKER:-}" ]; then
++  if [ "$XNU_ARCH_STRING" != arm64e ] || [ ! -x "$UNIXNU_ARM64E_KERNEL_LINKER" ] ||
++     [ ! -x "${CLT_PREFIX:-}/bin/clang++" ]; then
++    echo 'UNIXNU_ARM64E_KERNEL_LINKER requires an executable linker and arm64e XNU' >&2
++    exit 1
++  fi
++  EXTRA_MAKE_ARGS+=("LD=$CLT_PREFIX/bin/clang++ -nostdlib --ld-path=$UNIXNU_ARM64E_KERNEL_LINKER")
++fi
+ make -C .cache/xnu-work "${XNU_BUILD_TARGET:-build}" SDKROOT="${XNU_SDKROOT:-iphoneos}" ARCH_CONFIGS=ARM64 \
+   MACHINE_CONFIGS=BCM2837 KERNEL_CONFIGS=DEVELOPMENT \
+   ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG="$XNU_ARCH_STRING" LARGE_MEMORY_DEFINE=-UARM_LARGE_MEMORY \
+diff --git a/scripts/linux/iig-port-darwin-target.patch b/scripts/linux/iig-port-darwin-target.patch
+index 6c55688..600e93b 100644
+--- a/scripts/linux/iig-port-darwin-target.patch
++++ b/scripts/linux/iig-port-darwin-target.patch
+@@ -8,6 +8,9 @@ The setup script defines UNIXNU_CLANG_RESOURCE_DIR from the selected clang's
+ from the loaded libclang library and its version. An explicit -resource-dir
+ argument takes priority.
+ 
++On arm64e kernels, generate a typed adapter when the Apple member-pointer
++builtin is unavailable. This preserves authentication for both pointer types.
++
+ --- a/iig.cpp
+ +++ b/iig.cpp
+ @@ -22,6 +22,11 @@
+@@ -108,3 +111,16 @@ argument takes priority.
+  	for (const std::string &arg : opt.clang_args) {
+  		args.push_back(arg.c_str());
+  	}
++@@ -4769,6 +4846,12 @@
++ 	out << "\n"
++ 	    << "#if __has_builtin(__builtin_load_member_function_pointer)\n"
++ 	    << "#define SimpleMemberFunctionCast(cfnty, self, func) (cfnty)__builtin_load_member_function_pointer(self, func)\n"
+++	    << "#elif KERNEL && defined(__arm64e__)\n"
+++	    << "// Let the compiler authenticate the member call and the handler separately.\n"
+++	    << "#define SimpleMemberFunctionCast(cfnty, self, func) \\\n"
+++	    << "    static_cast<cfnty>([](auto *target, auto... args) -> decltype(auto) { \\\n"
+++	    << "        return (static_cast<decltype(&(self))>(target)->*(func))(args...); \\\n"
+++	    << "    })\n"
++ 	    << "#else\n"
++ 	    << "#define SimpleMemberFunctionCast(cfnty, self, func) ({ union { typeof(func) memfun; cfnty cfun; } pair; pair.memfun = func; pair.cfun; })\n"
++ 	    << "#endif\n";
+diff --git a/scripts/linux/prepare-xnu.py b/scripts/linux/prepare-xnu.py
+index efef7a6..c1a8614 100755
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -8,6 +8,7 @@
+ 
+ Each rewrite checks whether it is still needed, so both modes can run on every build.
+ """
++import os
+ from pathlib import Path
+ import shutil
+ import subprocess
+@@ -64,6 +65,21 @@ def rewrite_sources():
+             generated.unlink()
+             info(f'removed mis-generated {generated}')
+ 
++    # The arm64e assembler baseline may not expose the DIT mnemonic.
++    # SM8750 implements DIT. Use the identical architectural register encoding.
++    if os.environ.get('UNIXNU_XNU_ARCH') == 'arm64e':
++        switch = XNU / 'osfmk/arm64/cswitch.s'
++        assembly = switch.read_text()
++        tab = chr(9)
++        aliases = (f"mrs{tab}{tab}x$1, DIT", f"msr{tab}{tab}DIT, x$1")
++        if all(assembly.count(alias) == 1 for alias in aliases):
++            for alias in aliases:
++                assembly = assembly.replace(alias, alias.replace('DIT', 'S3_3_C4_C2_5'))
++            switch.write_text(assembly)
++        elif not all(assembly.count(alias.replace('DIT', 'S3_3_C4_C2_5')) == 1
++                     for alias in aliases):
++            raise SystemExit(f'{switch}: unexpected context-switch DIT instructions')
++
+     # arm64_isa_compatibility.h gives Apple clang newer than 5010000 the standard `v0.4s` SHA/AES assembler forms and
+     # every other compiler the pre-2014 `q0, q1` forms, which no current assembler accepts. Upstream clang has no
+     # __apple_build_version__ and is newer than 5010000.
+@@ -112,15 +128,23 @@ def build_cc_kext():
+     if out.is_file():
+         return
+     src = ROOT / '.cache/linux'
+-    fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+-          'compiler-rt/lib/profile', 'compiler-rt/include/profile')
++    llvm_source = os.environ.get('UNIXNU_LLVM_SOURCE')
++    if llvm_source:
++        rt = Path(llvm_source) / 'compiler-rt'
++        if not all((rt / 'lib/profile' / f'{name}.c').is_file() for name in PROFILE_SOURCES):
++            raise SystemExit(f'{rt}: compiler-rt profile sources missing')
++    else:
++        fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
++              'compiler-rt/lib/profile', 'compiler-rt/include/profile')
++        rt = src / 'llvm-project/compiler-rt'
+     fetch(src / 'Libc', 'https://github.com/apple-oss-distributions/Libc.git', LIBC_COMMIT, 'include')
+-    rt = src / 'llvm-project/compiler-rt'
++    arch = os.environ.get('UNIXNU_XNU_ARCH', 'arm64')
++    version = os.environ.get('UNIXNU_IOS_VERSION', '17.0')
+     objects = src / 'cc_kext'
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+     for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++        subprocess.run(['xcrun', 'clang', '-target', f'{arch}-apple-ios{version}', '-arch', arch, '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',
+diff --git a/scripts/patch-xnu-entry-probe.py b/scripts/patch-xnu-entry-probe.py
+index ca4dc4e..62e558a 100644
+--- a/scripts/patch-xnu-entry-probe.py
++++ b/scripts/patch-xnu-entry-probe.py
+@@ -376,11 +376,14 @@ def main():
+     parser.add_argument('--reset-after', metavar='SYMBOL', help='place the reset after this call in arm_init instead of stage 3')
+     parser.add_argument('--reset-before', action='store_true', help='reset at the call site before invoking SYMBOL (requires --reset-after)')
+     parser.add_argument('--panic-screen', action='store_true', help='draw panic() messages on the screen')
++    parser.add_argument('--reset-only', action='store_true', help='use only the timed reset probe, without early framebuffer writes')
+     parser.add_argument('--no-reset', action='store_true', help='no reset probe at all')
+     parser.add_argument('--watchdog-wait', action='store_true', help='wait at kernel entry for the firmware watchdog, with a timed PSCI fallback')
+     parser.add_argument('--occurrence', type=int, default=1, help='which call to SYMBOL (1 = first)')
+     parser.add_argument('--in', dest='function', default='_arm_init', help='function that makes the call (default _arm_init)')
+     args = parser.parse_args()
++    if args.reset_only and (args.no_reset or args.watchdog_wait):
++        parser.error('--reset-only requires the stage 3 or stage 4 reset probe')
+     if args.reset_before and not args.reset_after:
+         raise SystemExit('--reset-before requires --reset-after')
+     data = bytearray(args.kernel.read_bytes())
+@@ -440,8 +443,10 @@ _start:
+             raise SystemExit(f'Padding at {va:#x} is not empty')
+ 
+     # (site, cave stage, symbols the cave is linked with)
+-    sites = [(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
+-             (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})]
++    sites = []
++    if not args.reset_only:
++        sites.extend([(ENTRY_VA, 1, {'target': START_FIRST_CPU}),
++                      (MMU_ENABLE_VA, 2, {'target': MMU_ENABLE_VA + 4})])
+     if args.no_reset:
+         description = 'no reset probe'
+     elif args.reset_after:
+@@ -482,7 +487,8 @@ _start:
+         struct.pack_into('<I', data, file_offset(common), branch(common, common_entry))
+         description += f', panic screen ({len(code):#x} bytes at {entry:#x}; common funnel at {common:#x})'
+     args.kernel.write_bytes(data)
+-    print(f'patched {args.kernel.name}: stage 1 blue bar, stage 2 magenta bar, {description}')
++    framebuffer = '' if args.reset_only else 'stage 1 blue square, stage 2 magenta square, '
++    print(f'patched {args.kernel.name}: {framebuffer}{description}')
+ 
+ if __name__ == '__main__':
+     main()
+diff --git a/scripts/prepare-xnu-source.py b/scripts/prepare-xnu-source.py
+index 93a0341..a95bdd4 100755
+--- a/scripts/prepare-xnu-source.py
++++ b/scripts/prepare-xnu-source.py
+@@ -7,6 +7,7 @@ import json
+ import os
+ from pathlib import Path
+ import tarfile
++import tempfile
+ import time
+ import urllib.error
+ import urllib.parse
+@@ -96,10 +97,17 @@ def restore(entry, destination=DESTINATION, tag=TAG):
+     target = destination / name
+     if target.exists():
+         return None
+-    data = fetch(entry['download_url'])
++    cache = CACHE.parent / 'public-header-blobs' / entry['sha']
++    cached = cache.is_file()
++    data = cache.read_bytes() if cached else fetch(entry['download_url'])
+     digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+     if digest != entry['sha']:
+         raise ValueError(f'Git blob hash mismatch: {entry["name"]}')
++    if not cached:
++        cache.parent.mkdir(parents=True, exist_ok=True)
++        with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as stream:
++            stream.write(data)
++        Path(stream.name).replace(cache)
+     target.parent.mkdir(parents=True, exist_ok=True)
+     target.write_bytes(data)
+     return {'name': name, 'source_tag': tag, 'git_blob': digest,
+diff --git a/scripts/rust-pac-rewrite.py b/scripts/rust-pac-rewrite.py
+index 04ab243..9e8cc8f 100755
+--- a/scripts/rust-pac-rewrite.py
++++ b/scripts/rust-pac-rewrite.py
+@@ -441,7 +441,7 @@ def verify_tail_call_br(
+     if cur < sym_start:
+         if 0 <= tracked <= 7:
+             return 'leaf_arg'
+-        if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 17:
++        if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 28:
+             return 'outlined_tail_call'
+     return None
+ 
+diff --git a/scripts/unixnu/cli.py b/scripts/unixnu/cli.py
+index 67e42d9..9163324 100644
+--- a/scripts/unixnu/cli.py
++++ b/scripts/unixnu/cli.py
+@@ -2,6 +2,7 @@ from pathlib import Path
+ """Command line of the UniXNU build driver."""
+ import argparse
+ import json
++import os
+ import platform
+ import shutil
+ import sys
+@@ -161,6 +162,12 @@ def cmd_build(ctx):
+     steps = ctx.args.steps
+     if 'all' in steps:
+         steps = list(STEPS)
++    if 'kernel' in steps and os.environ.get('UNIXNU_BOOTSTRAP_ONLY') == '1':
++        ctx.need_config()
++        modules = prepare(ctx, ['kernel'])
++        with toolchain.environment(ctx):
++            kernel.build(ctx, modules)
++        return
+     if 'userdata' in steps:
+         userdata.build(ctx, ctx.args.dry_run)
+         steps = [step for step in steps if step != 'userdata']
+diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
+index 8c74739..312d3b9 100644
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -3,6 +3,7 @@ import os
+ import hashlib
+ import json
+ import platform
++import re
+ import shlex
+ import shutil
+ import struct
+@@ -86,8 +87,8 @@ def toolchain_path(path=None):
+ def linux_env(ctx):
+     """Environment of the kernel step on a Linux host, with the toolchain of scripts/linux/setup-toolchain.py.
+ 
+-    The xcrun shim answers every --sdk query with the fakeroot this build makes. The target is plain arm64 for
+-    iOS 17, so the clang wrapper adds only the flag that keeps C++ static destructors in __mod_term_func.
++    The xcrun shim answers every --sdk query with the fakeroot this build makes. The default is arm64 for
++    iOS 17. An arm64e OS profile selects the arm64e target and pointer-authentication flags.
+     CCC_OVERRIDE_OPTIONS (read by the clang driver itself, so also by the archive builders that replay xnu's
+     compile records) turns off two warnings that upstream clang has and Apple clang does not; the builders compile
+     with -Werror.
+@@ -99,13 +100,26 @@ def linux_env(ctx):
+         if not path.exists():
+             raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
+     fakeroot = ctx.tree / '.cache/fakeroot'
++    os_profile = ctx.board.get('os', {})
++    sdk_version = os_profile.get('ios_version', '17.0')
++    arm64e = os_profile.get('arch') == 'arm64e'
++    triple = f'{"arm64e" if arm64e else "arm64"}-apple-ios{sdk_version}'
++    compiler = toolchain / 'llvm/bin/clang'
++    flags = '-mllvm -disable-atexit-based-global-dtor-lowering'
++    if arm64e:
++        if os.environ.get('UNIXNU_ARM64E_CLANG'):
++            compiler = Path(os.environ['UNIXNU_ARM64E_CLANG']).resolve()
++            if not compiler.is_file() or not os.access(compiler, os.X_OK):
++                raise Error(f'{compiler}: arm64e compiler is not executable')
++        flags += ' -fptrauth-function-pointer-type-discrimination'
++        flags += ' -D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1'
+     return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
+             'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
+             'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
+-            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': '17.0',
++            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': sdk_version,
+             'UNIXNU_PLATFORM_PATH': str(fakeroot / 'Platforms/iPhoneOS.platform'),
+-            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': 'arm64-apple-ios17.0',
+-            'CROSS_EXTRA_FLAGS': '-mllvm -disable-atexit-based-global-dtor-lowering',
++            'CROSS_CLANG': str(compiler), 'DARWIN_TRIPLE': triple,
++            'CROSS_EXTRA_FLAGS': flags,
+             'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}
+ 
+ 
+@@ -254,29 +268,50 @@ def build(ctx, modules):
+         tool('xcodebuild', 'the kernel step builds with the Xcode iphoneos SDK')
+     env.update(xnu_env(ctx))
+     env.update(version_env(modules, ctx))
++    bootstrap_only = env.get('UNIXNU_BOOTSTRAP_ONLY') == '1'
++    storage_override = env.get('XY_STORAGE_ARCHIVE')
++    if storage_override and ctx.board.get('board', {}).get('name') == 'xuanyuan' and not bootstrap_only:
++        storage_archive = Path(storage_override).expanduser().resolve()
++        if not storage_archive.is_file() or re.search(r'[\s,]', str(storage_archive)):
++            raise Error(f'XY_STORAGE_ARCHIVE is not a usable linker input: {storage_archive}')
++        options, replaced = re.subn(
++            r'(?<!\S)-Wl,-force_load,[^\s,]+/storage-24B119-runtime/libXuanyuanStorage\.a(?!\S)',
++            lambda _: f'-Wl,-force_load,{storage_archive}', env.get('XNU_EXTRA_LD_ARCHIVES', ''))
++        if replaced != 1:
++            raise Error('XY_STORAGE_ARCHIVE requires one configured Xuanyuan storage archive to replace')
++        env['XNU_EXTRA_LD_ARCHIVES'] = options
+     if ctx.schema_version == 2:
+         env['UNIXNU_PATCH_LIST'] = str(patches.prepare(ctx, modules, env=env))
+         generated = ctx.tree / 'build/generated'
+         generated.mkdir(parents=True, exist_ok=True)
+         env['UNIXNU_GENERATED_DIR'] = str(generated)
+     env['JOBS'] = str(ctx.jobs)
+-    record = ctx.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
++    objects = ctx.tree / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
++    records = (objects / 'osfmk/DEVELOPMENT/startup.o.json',
++               objects / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json',
++               objects / 'link.filelist')
+     framework = ctx.tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A'
+-    headers_ready = any((framework / directory / 'kern/clock.h').is_file()
+-                        for directory in ('Headers', 'PrivateHeaders'))
+-    if not record.is_file() or not headers_ready:
+-        # The archive builders and the boot progress layer read compile records of the XNU build, which only an earlier
+-        # pass leaves behind. A first build from scratch therefore runs one pass without them; XNU_BOOTSTRAP makes it
+-        # skip the archive checks and link without the archives, so it stops at the link and only the records are
+-        # required of it.
++
++    def bootstrap_ready():
++        return (all(path.is_file() and path.stat().st_size for path in records) and
++                any((framework / directory / 'kern/clock.h').is_file()
++                    for directory in ('Headers', 'PrivateHeaders')))
++
++    if not bootstrap_ready():
++        # Generate records and headers before archive builders run. The bootstrap link may fail
++        # because their archives are not present yet.
+         log('kernel: bootstrap pass for compile records and kernel headers')
+         subprocess_env = {**env, 'XNU_BOOT_PROGRESS': '0', 'XNU_BOOTSTRAP': '1'}
+         try:
+             run(['bash', script], cwd=ctx.tree, env=subprocess_env, log_file=ctx.logs / 'kernel-bootstrap.log')
+         except Error:
+-            if not record.is_file() or not any((framework / directory / 'kern/clock.h').is_file()
+-                                              for directory in ('Headers', 'PrivateHeaders')):
++            if not bootstrap_ready():
+                 raise
++        if not bootstrap_ready():
++            raise Error('XNU bootstrap did not produce the compile records, link.filelist and Kernel.framework headers')
++    if bootstrap_only:
++        log('kernel: bootstrap compile records and headers ready')
++        return None
+     # Revalidate the selected source and regenerate headers on every archive build.
+     # A pre-existing directory can belong to a different OS profile/revision.
+     if (ctx.tree / 'refer/IOStorageFamily').is_dir():

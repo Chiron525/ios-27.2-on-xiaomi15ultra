@@ -1,0 +1,192 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4439,6 +4439,15 @@
+ 		at += length + (at[length] == ',' ? 1 : 0);
+ 	}
+ 	return false;
++}
++
++/* The kobject filter grant (osfmk/device/iokit_rpc.c native_kobj_map_grant): the native GPU driver's user client only. */
++extern "C" boolean_t native_adreno_connect_granted(io_object_t obj);
++extern "C" boolean_t
++native_adreno_connect_granted(io_object_t obj)
++{
++	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
++	return client && 0 == strcmp(client->getMetaClass()->getClassName(), "AGXDeviceUserClient");
+ }
+ 
+ kern_return_t
+@@ -5148,7 +5157,7 @@
+ 		    ? args->structureOutputDescriptor->getLength() : args->structureOutputSize);
+ 	}
+ 	if (args && args->scalarInput && args->scalarInputCount > 0 &&
+-	    (selector >= 96u || xuanyuan_selin_prints[selector] < 32u)) {
++	    (selector >= 96u || xuanyuan_selin_prints[selector] < 4u)) {
+ 		const uint64_t *in = args->scalarInput;
+ 		if (selector < 96u) {
+ 			xuanyuan_selin_prints[selector]++;
+@@ -5160,7 +5169,7 @@
+ 		    (unsigned long long)(args->scalarInputCount > 2 ? in[2] : 0),
+ 		    (unsigned long long)(args->scalarInputCount > 3 ? in[3] : 0));
+ 	}
+-	if (selector < 96u && ++xuanyuan_sel_prints[selector] > 32u) {
++	if (selector < 96u && ++xuanyuan_sel_prints[selector] > 4u) {
+ 		return;
+ 	}
+ 	kprintf("XGPU SEL pid=%d %s %u 0x%x si=%u ii=%u so=%u io=%u svc=%p out=%llx,%llx,%llx,%llx\n",
+--- a/osfmk/device/iokit_rpc.c
++++ b/osfmk/device/iokit_rpc.c
+@@ -125,6 +125,25 @@
+ 	return iokit_lookup_io_object(port, IKOT_IOKIT_CONNECT);
+ }
+ 
++/* io_connect_map_memory_into_task (2863) and io_connect_unmap_memory_from_task (2864) on the native GPU driver's user client:
++ * allowed past the sandbox's kobject filter (ipc_kobject_server_internal). Any other routine or object: false. */
++extern boolean_t native_adreno_connect_granted(io_object_t obj);
++boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
++boolean_t
++native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id)
++{
++	if ((msgh_id != 2863 && msgh_id != 2864) || !IP_VALID(port) || ip_type(port) != IKOT_IOKIT_CONNECT) {
++		return FALSE;
++	}
++	io_object_t obj = iokit_lookup_connect_port(port);
++	if (!obj) {
++		return FALSE;
++	}
++	boolean_t granted = native_adreno_connect_granted(obj);
++	iokit_remove_connect_reference(obj);
++	return granted;
++}
++
+ MIGEXTERN io_object_t
+ iokit_lookup_ident_port(ipc_port_t port)
+ {
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -129,6 +129,8 @@
+ #include <ipc/ipc_kmsg.h>
+ #include <ipc/ipc_policy.h>
+ #include <ipc/ipc_port.h>
++
++extern boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
+ #include <ipc/ipc_voucher.h>
+ #include <kern/sync_sema.h>
+ #include <kern/work_interval.h>
+@@ -565,7 +567,8 @@
+ 	/* Check kobject mig filter mask, if exists. */
+ 	if (filter_mask != NULL &&
+ 	    (idx == KOBJ_IDX_NOT_SET || !bitstr_test(filter_mask, idx)) &&
+-	    mac_task_kobj_msg_evaluate != NULL) {
++	    mac_task_kobj_msg_evaluate != NULL &&
++	    !native_kobj_map_grant(port, request_msgh_id)) {
+ 		/* No index registered by Sandbox, or not in filter mask: evaluate policy. */
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+--- a/osfmk/kern/recount.c
++++ b/osfmk/kern/recount.c
+@@ -1414,6 +1414,30 @@
+ 	*idle_time_out = idle_time;
+ }
+ 
++bool xuanyuan_cpu_busy_ticks(unsigned cpu, uint64_t *active_mach, uint64_t *idle_mach);
++
++bool
++xuanyuan_cpu_busy_ticks(unsigned cpu, uint64_t *active_mach, uint64_t *idle_mach)
++{
++	if (cpu > (unsigned)ml_get_max_cpu_number() || !active_mach || !idle_mach) {
++		return false;
++	}
++	processor_t p = processor_array[cpu];
++	if (p == PROCESSOR_NULL || p->state < PROCESSOR_IDLE || p->active_thread == THREAD_NULL) {
++		return false;
++	}
++	struct recount_usage usage = { 0 };
++	uint64_t idle = 0;
++	recount_processor_usage(&p->pr_recount, &usage, &idle);
++	uint64_t active = 0;
++	for (size_t i = 0; i < RCT_LVL_COUNT; i++) {
++		active += usage.ru_metrics[i].rm_time_mach;
++	}
++	*active_mach = active;
++	*idle_mach = idle;
++	return true;
++}
++
+ uint64_t
+ recount_current_processor_interrupt_duration_mach(void)
+ {
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -6359,9 +6359,9 @@
+ 	/* E -> E */
+ 	edge_config_defaults[PSET_AMP_E][PSET_AMP_E] = free_spill;
+ 	/* P -> E */
+-	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = weighted_spill;
++	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = free_spill;
+ 	/* E -> P */
+-	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = no_spill;
++	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = (sched_clutch_edge){.sce_migration_weight = 16, .sce_migration_allowed = 1, .sce_steal_allowed = 1};
+ #if HAS_MCORE
+ 	/* M -> M */
+ 	edge_config_defaults[PSET_AMP_M][PSET_AMP_M] = free_spill;
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -1967,6 +1967,14 @@
+ }
+ #endif /* XNU_MONITOR */
+ 
++/* The xuanyuan firmware reserves this low DRAM aperture for GOP. Keep
++ * its aliases on one Device-GRE attribute even with a high DRAM handoff. */
++static inline __attribute__((always_inline)) bool
++xuanyuan_gop_range(pmap_paddr_t start, pmap_paddr_t end)
++{
++	return start >= 0xfc800000ULL && start < end && end <= 0xff300000ULL;
++}
++
+ vm_map_address_t
+ pmap_map_bd_with_options(
+ 	vm_map_address_t virt,
+@@ -1997,7 +2005,11 @@
+ 		}
+ 	}
+ 
+-	switch (options & PMAP_MAP_BD_MASK) {
++	uint32_t mode = options & PMAP_MAP_BD_MASK;
++	if (xuanyuan_gop_range(start, end) && (mode == 0 || mode == PMAP_MAP_BD_WCOMB)) {
++		mode = PMAP_MAP_BD_POSTED_COMBINED_REORDERED;
++	}
++	switch (mode) {
+ 	case PMAP_MAP_BD_WCOMB:
+ 		if (is_dram_addr(start)) {
+ 			mem_attr = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+@@ -6029,7 +6041,13 @@
+ {
+ 	pt_entry_t pte;
+ 
+-	switch (wimg & (VM_WIMG_MASK)) {
++	const unsigned int cache_mode = wimg & VM_WIMG_MASK;
++	if ((cache_mode == VM_WIMG_IO || cache_mode == VM_WIMG_WCOMB) &&
++	    xuanyuan_gop_range(pa, pa + PAGE_SIZE)) {
++		return ARM_PTE_ATTRINDX(CACHE_ATTRINDX_POSTED_COMBINED_REORDERED) | ARM_PTE_NX | ARM_PTE_PNX;
++	}
++
++	switch (cache_mode) {
+ 	case VM_WIMG_IO:
+ 		// Map DRAM addresses with VM_WIMG_IO as Device-GRE instead of
+ 		// Device-nGnRnE. On H14+, accesses to them can be reordered by
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -266,9 +266,10 @@
+ static uint32_t xy_enabled;
+ static uint64_t xy_first_lba;
+ static uint64_t xy_blocks;
+-#define XY_KMSG_SLOTS 64u
++#define XY_KMSG_SLOTS 1024u
+ #define XY_KMSG_BYTES 256u
+-static char xy_kmsg[XY_KMSG_SLOTS][XY_KMSG_BYTES];
++static char xy_kmsg[XY_KMSG_SLOTS][XY_KMSG_BYTES]
++	__attribute__((section("__KLDDATA,__xykmsg")));
+ static volatile uint32_t xy_kmsg_head;
+ static uint32_t xy_kmsg_printed;
+ #define XY_DLINE_SLOTS 4u

@@ -2,8 +2,9 @@
 # Do NOT commit secrets, IPSW paths containing private tokens, or temporary Wi-Fi passphrases.
 
 [local]
-unixnu = "~/work/xuanyuan-24A446/UniXNU"
-ipsw = "/path/to/iPadOS_27.0.1_24A446_Restore.ipsw"
-peach_fw = "/path/to/peach-fw"
-ganges_fw = "/path/to/ganges-fw"
+unixnu = "../UniXNU"
+sm8750 = "./soc/sm8750"
+ipsw = ".cache/firmware/iPhone19,2,iPhone19,3,iPhone19,7_27.2_24B119_Restore.ipsw"
+peach_fw = ".cache/firmware/peach-fw"
+ganges_fw = ".cache/firmware/ganges-fw"
 out = "./out"

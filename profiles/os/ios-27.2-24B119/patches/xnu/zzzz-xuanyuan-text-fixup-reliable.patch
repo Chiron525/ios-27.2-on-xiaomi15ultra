@@ -1,0 +1,100 @@
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -6210,6 +6210,8 @@
+ static uint32_t cs_text_fixup_count;
+ uint32_t cs_text_fixup_parsed;
+ uint32_t cs_text_fixup_applied;
++uint32_t cs_text_fixup_off_hits;
++uint32_t cs_text_fixup_name_hits;
+ 
+ static int
+ cs_text_fixup_hex(char c)
+@@ -6332,17 +6334,27 @@
+ 		if (f->offset < page_offset || f->offset + f->length > page_offset + PAGE_SIZE) {
+ 			continue;
+ 		}
++		os_atomic_inc(&cs_text_fixup_off_hits, relaxed);
+ 		if (vp == NULLVP || vp->v_name == NULL || strcmp(vp->v_name, f->name) != 0) {
+ 			continue;
+ 		}
++		os_atomic_inc(&cs_text_fixup_name_hits, relaxed);
+ 		uint8_t *at = (uint8_t *)kva + (f->offset - page_offset);
+ 		if (memcmp(at, f->original, f->length) != 0) {
++			static uint32_t mismatch_logged;
++			if (memcmp(at, f->replacement, f->length) != 0 &&
++			    os_atomic_inc(&mismatch_logged, relaxed) <= 4) {
++				printf("XGPU FIXUP MISMATCH %s+0x%llx got=%02x%02x%02x%02x\n",
++				    f->name, f->offset,
++				    f->length > 0 ? at[0] : 0, f->length > 1 ? at[1] : 0,
++				    f->length > 2 ? at[2] : 0, f->length > 3 ? at[3] : 0);
++			}
+ 			continue;
+ 		}
+ 		memcpy(at, f->replacement, f->length);
+ 		written++;
+ 		if (os_atomic_inc(&cs_text_fixup_applied, relaxed) <= 16) {
+-			printf("text-fixup: %s+0x%llx (%u bytes) applied\n", f->name, f->offset, f->length);
++			printf("XGPU FIXUP %s+0x%llx (%u bytes) applied\n", f->name, f->offset, f->length);
+ 		}
+ 	}
+ 	return written;
+diff --git a/osfmk/vm/vm_protos.h b/osfmk/vm/vm_protos.h
+--- a/osfmk/vm/vm_protos.h
++++ b/osfmk/vm/vm_protos.h
+@@ -285,6 +285,7 @@
+     const void *data,
+     vm_size_t size,
+     unsigned *result);
++extern uint32_t cs_text_fixup_parsed;
+ extern uint32_t cs_text_fixup_page(struct vnode *vp, memory_object_offset_t page_offset, void *kva);
+ extern void cs_validate_page(
+ 	struct vnode *vp,
+diff --git a/osfmk/vm/vm_fault.c b/osfmk/vm/vm_fault.c
+--- a/osfmk/vm/vm_fault.c
++++ b/osfmk/vm/vm_fault.c
+@@ -2837,6 +2837,19 @@
+ 		vm_page_validate_cs(m, fault_page_size, fault_phys_offset);
+ #endif /* CODE_SIGNING_MONITOR */
+ 	}
++#if __arm64__
++	if (cs_text_fixup_parsed != 0 && (prot & VM_PROT_EXECUTE) &&
++	    object->pager != NULL && !object->internal &&
++	    object->alive && !object->terminating) {
++		struct vnode *fix_vp = vnode_pager_lookup_vnode(object->pager);
++		if (fix_vp != NULL) {
++			memory_object_offset_t fix_off = m->vmp_offset + object->paging_offset;
++			if (cs_text_fixup_page(fix_vp, fix_off, (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(m) << PAGE_SHIFT)) != 0) {
++				cache_sync_page(VM_PAGE_GET_PHYS_PAGE(m));
++			}
++		}
++	}
++#endif
+ 
+ 	/* If the map is switched, and is switch-protected, we must protect
+ 	 * some pages from being write-faulted: immutable pages because by
+@@ -8952,16 +8965,20 @@
+ 	page->vmp_cs_tainted |= tainted;
+ 	page->vmp_cs_nx |= nx;
+ 
++	uint32_t fixup_written = 0;
+ #if __arm64__
+ 	/* Boot-argument fixups of signed text land after validation, through the physical aperture, before any mapping. */
+-	if (validated == VMP_CS_ALL_TRUE && tainted == VMP_CS_ALL_FALSE &&
+-	    cs_text_fixup_page(vnode, mo_offset, (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(page) << PAGE_SHIFT)) != 0) {
+-		cache_sync_page(VM_PAGE_GET_PHYS_PAGE(page));
++	if (validated == VMP_CS_ALL_TRUE && tainted == VMP_CS_ALL_FALSE) {
++		fixup_written = cs_text_fixup_page(vnode, mo_offset, (void *)phystokv((pmap_paddr_t)VM_PAGE_GET_PHYS_PAGE(page) << PAGE_SHIFT));
++		if (fixup_written != 0) {
++			cache_sync_page(VM_PAGE_GET_PHYS_PAGE(page));
++		}
+ 	}
+ #endif
+ 
+ #if CHECK_CS_VALIDATION_BITMAP
+-	if (page->vmp_cs_validated == VMP_CS_ALL_TRUE &&
++	if (fixup_written == 0 &&
++	    page->vmp_cs_validated == VMP_CS_ALL_TRUE &&
+ 	    page->vmp_cs_tainted == VMP_CS_ALL_FALSE) {
+ 		vnode_pager_cs_check_validation_bitmap(object->pager,
+ 		    mo_offset,

@@ -1,0 +1,87 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -152,6 +152,7 @@
+ extern int native_ufs_log_open(uint64_t *, uint64_t *, const char **) __attribute__((weak_import));
+ extern int native_ufs_log_write(uint64_t, uint32_t, const void *) __attribute__((weak_import));
+ extern int native_ufs_log_sync(void) __attribute__((weak_import));
++extern int native_ufs_panic_write(uint64_t, const void *, size_t) __attribute__((weak_import));
+ /* The thread.h declaration is only visible to MACH_KERNEL_PRIVATE units; BSD files
+  * repeat it locally (bsd/dev/dtrace/fasttrap.c does the same). */
+ extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation,
+@@ -931,6 +932,12 @@
+ uint32_t xuanyuan_panic_shift;
+ uint32_t xuanyuan_ignore_critical_exit_flag;
+ 
++static uint32_t xy_panic_dump_once;
++
++static void
++xy_dump_panic(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
++    uint64_t caller, uint64_t fp, uint64_t source);
++
+ void
+ xuanyuan_panic_prepare(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
+     uint64_t caller, uint64_t fp, uint64_t source)
+@@ -965,6 +972,7 @@
+ 	if (source != 0) {
+ 		xuanyuan_panic_delay_ticks += (uint64_t)(46u * 19200000u);
+ 	}
++	xy_dump_panic(fmt, a1, a2, a3, caller, fp, source);
+ }
+ 
+ static void
+@@ -985,6 +993,55 @@
+ 		i++;
+ 	}
+ 	dst[i] = 0;
++}
++
++static void
++xy_dump_panic(uint64_t fmt, uint64_t a1, uint64_t a2, uint64_t a3,
++    uint64_t caller, uint64_t fp, uint64_t source)
++{
++	if (__atomic_exchange_n(&xy_panic_dump_once, 1u, __ATOMIC_ACQ_REL) != 0u) {
++		return;
++	}
++	char fmt_buf[384];
++	char panic_buf[1024];
++	xy_read_str(fmt, fmt_buf, sizeof(fmt_buf));
++	size_t off = 0;
++	const size_t cap = sizeof(panic_buf);
++	int n = snprintf(panic_buf + off, cap - off,
++	    "XYPAN001\ntick=%llu source=%llu caller=0x%llx fp=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx\nfmt=%s\n",
++	    (unsigned long long)mach_absolute_time(), (unsigned long long)source,
++	    (unsigned long long)caller, (unsigned long long)fp,
++	    (unsigned long long)a1, (unsigned long long)a2, (unsigned long long)a3, fmt_buf);
++	if (n > 0 && (size_t)n < cap - off) {
++		off += (size_t)n;
++	} else {
++		off = cap - 1;
++	}
++	uint64_t f = fp;
++	for (unsigned i = 0; i < 16u && off + 32u < cap; i++) {
++		if (f < 0xffff000000000000ULL || (f & 7ULL) != 0ULL) {
++			break;
++		}
++		uint64_t ret = *(const uint64_t *)(f + 8ULL);
++		ret &= 0x0000FFFFFFFFFFFFULL;
++		if (ret & 0x0000800000000000ULL) {
++			ret |= 0xFFFF000000000000ULL;
++		}
++		n = snprintf(panic_buf + off, cap - off, "bt[%u]=0x%llx\n", i, (unsigned long long)ret);
++		if (n > 0 && (size_t)n < cap - off) {
++			off += (size_t)n;
++		} else {
++			break;
++		}
++		uint64_t next = *(const uint64_t *)f;
++		if (next <= f || next - f >= 0x20000ULL) {
++			break;
++		}
++		f = next;
++	}
++	if (native_ufs_panic_write) {
++		(void)native_ufs_panic_write(5132ULL, panic_buf, off + 1u);
++	}
+ }
+ 
+ int
