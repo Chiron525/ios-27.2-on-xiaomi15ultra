@@ -1,0 +1,94 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9305,6 +9305,81 @@
+ #undef XUANYUAN_BB_SUPPORT
+ 
+ static void
++native_owner_ios_gpu_shader_cache(proc_t p, user_addr_t scratch)
++{
++	static const char cache[] = "/private/var/tmp/NativeAdrenoMetal.cache";
++	static const char addon_point[] = "/private/var/ngpu/addons/NativeAdrenoMetal.cache";
++	static const char point[] = "/System/Library/Extensions/NativeAdrenoMetal.cache";
++	struct mkdir_args create = {.path = scratch + 0xc00, .mode = 0755};
++	struct mount_args request = {.type = scratch + 0xc00, .path = scratch + 0xc20,
++	    .flags = MNT_RDONLY, .data = scratch + 0xd00};
++	int32_t result = 0;
++	uint32_t enabled = 1;
++	int step = 1;
++
++	if (PE_parse_boot_argn("gpu-prime-system", &enabled, sizeof(enabled)) && enabled == 0) {
++		return;
++	}
++	int error = copyout(cache, create.path, sizeof(cache));
++	if (!error) {
++		error = mkdir(p, &create, &result);
++	}
++	if (error == EEXIST) {
++		error = 0;
++	}
++	if (!error) {
++		step = 2;
++		vfs_context_t ctx = vfs_context_kernel();
++		vnode_t vp = NULLVP;
++		error = vnode_lookup(cache, VNODE_LOOKUP_NOFOLLOW, &vp, ctx);
++		if (!error) {
++			if (vnode_vtype(vp) == VDIR) {
++				struct vnode_attr va;
++				VATTR_INIT(&va);
++				VATTR_SET(&va, va_uid, 501);
++				VATTR_SET(&va, va_gid, 0);
++				VATTR_SET(&va, va_mode, 0755);
++				error = vnode_setattr(vp, &va, ctx);
++			} else {
++				error = ENOTDIR;
++			}
++			vnode_put(vp);
++		}
++	}
++	if (!error) {
++		step = 3;
++		error = copyout(addon_point, create.path, sizeof(addon_point));
++		if (!error) {
++			error = mkdir(p, &create, &result);
++		}
++		if (error == EEXIST) {
++			error = 0;
++		}
++		if (!error) {
++			vnode_t vp = NULLVP;
++			error = vnode_lookup(point, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_kernel());
++			if (!error) {
++				if (vnode_vtype(vp) != VDIR) {
++					error = ENOTDIR;
++				}
++				vnode_put(vp);
++			}
++		}
++	}
++	if (!error) {
++		step = 4;
++		if (!(error = copyout("bindfs", request.type, sizeof("bindfs"))) &&
++		    !(error = copyout(point, request.path, sizeof(point))) &&
++		    !(error = copyout(cache, request.data, sizeof(cache)))) {
++			native_bindfs_boot_mount = 1;
++			error = mount(p, &request, &result);
++			native_bindfs_boot_mount = 0;
++		}
++	}
++	printf("owner Data: iOS GPU shader cache %s shown at %s: step %d, %d\n", cache, point, step, error);
++}
++
++static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+ 	uint32_t enabled = 0;
+@@ -9318,6 +9393,9 @@
+ 	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalG19P.bundle",
+ 	    "/System/Library/Extensions/NativeAdrenoMetal.bundle/Info.plist", &native_gpu_addon_stage,
+ 	    &native_gpu_addon_status);
++	if (native_gpu_addon_stage >= 3) {
++		native_owner_ios_gpu_shader_cache(p, scratch);
++	}
+ 	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
+ 	    "/System/Library/LaunchDaemons/com.apple.backboardd.plist",
+ 	    "/System/Library/LaunchDaemons/org.blu-sharky.adrenoprobed.plist", &native_gpu_addon2_stage, &native_gpu_addon2_status);

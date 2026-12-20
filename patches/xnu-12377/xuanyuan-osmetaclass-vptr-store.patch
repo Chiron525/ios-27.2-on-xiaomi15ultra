@@ -1,0 +1,15 @@
+diff --git a/libkern/c++/OSMetaClass.cpp b/libkern/c++/OSMetaClass.cpp
+--- a/libkern/c++/OSMetaClass.cpp
++++ b/libkern/c++/OSMetaClass.cpp
+@@ -369,8 +369,8 @@
+ OSMetaClassBase::~OSMetaClassBase()
+ {
+-	void ** thisVTable;
+-
+-	thisVTable = (void **) this;
++	// Keep the vtable sentinel when the base destructor is inlined into
++	// a derived destructor or the compiler elides stores to the dying object.
++	void * volatile * const thisVTable = reinterpret_cast<void * volatile *>(this);
+ 	*thisVTable = (void *) -1UL;
+ }
+ 

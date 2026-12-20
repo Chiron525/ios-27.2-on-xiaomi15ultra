@@ -1,0 +1,73 @@
+diff --git a/iokit/DriverKit/IOService.iig b/iokit/DriverKit/IOService.iig
+--- a/iokit/DriverKit/IOService.iig
++++ b/iokit/DriverKit/IOService.iig
+@@ -239,6 +239,11 @@
+ 	virtual kern_return_t
+ 	SetProperties(
+ 		OSDictionary * properties);
++
++	/*! Invoke a registered, typed platform function through DriverKit. */
++	virtual kern_return_t
++	CallPlatformFunction(OSString *functionName, bool waitForFunction,
++	    OSDictionary *inParam, OSDictionary **outParam);
+ 
+     /*!
+      * @brief       Add an IOService created by Create() to the power manangement tree.
+diff --git a/iokit/Kernel/IOUserServer.cpp b/iokit/Kernel/IOUserServer.cpp
+--- a/iokit/Kernel/IOUserServer.cpp
++++ b/iokit/Kernel/IOUserServer.cpp
+@@ -502,6 +502,54 @@
+ }
+ 
+ kern_return_t
++IOService::CallPlatformFunction_Impl(
++	OSString *functionName,
++	bool waitForFunction,
++	OSDictionary *inParam,
++	OSDictionary **outParam)
++{
++	if (!functionName || !outParam) {
++		return kIOReturnBadArgument;
++	}
++
++	auto *server = static_cast<IOUserServer *>(thread_iokit_tls_get(0));
++	if (!server || !server->isPlatformDriver()) {
++		return kIOReturnUnsupported;
++	}
++
++	if (reserved && reserved->uvars &&
++	    reserved->uvars->userServer != server) {
++		return CallPlatformFunction(functionName, waitForFunction, inParam, outParam);
++	}
++
++	// A provider must explicitly supply a typed callback for DriverKit.
++	// The untyped callPlatformFunction entry is never a user RPC handler.
++	using Handler = IOReturn (*)(IOService *, const OSSymbol *, bool,
++	    OSDictionary *, OSDictionary **);
++	using Untyped = IOReturn (IOService::*)(const OSSymbol *, bool,
++	    void *, void *, void *, void *);
++
++	OSSharedPtr<const OSSymbol> handlerKey(OSSymbol::withCString("IOUserPlatformFunctionHandlerGet"), OSNoRetain);
++	if (!handlerKey) {
++		return kIOReturnNoMemory;
++	}
++	Handler handler = nullptr;
++	const IOReturn status = callPlatformFunction(handlerKey.get(), true,
++	    &handler, nullptr, nullptr, nullptr);
++	if (status != kIOReturnSuccess || !handler ||
++	    handler == OSMemberFunctionCast(Handler, this,
++	    static_cast<Untyped>(&IOService::callPlatformFunction))) {
++		return kIOReturnUnsupported;
++	}
++
++	OSSharedPtr<const OSSymbol> name(OSSymbol::withString(functionName), OSNoRetain);
++	if (!name) {
++		return kIOReturnNoMemory;
++	}
++	return handler(this, name.get(), waitForFunction, inParam, outParam);
++}
++
++kern_return_t
+ IOService::SetProperties_Impl(
+ 	OSDictionary * properties)
+ {

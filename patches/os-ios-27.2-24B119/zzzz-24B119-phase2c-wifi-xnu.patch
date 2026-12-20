@@ -1,0 +1,55 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8709,6 +8709,22 @@
+ #undef NATIVE_WALLPAPER_BACKGROUND
+ #undef NATIVE_WALLPAPER_VARIANT
+ #undef NATIVE_WALLPAPER_ANIMATION
++	/* iPadOS 27 imports jobs from this precompiled dictionary. The owner
++	 * overlay adds its Wi-Fi job while retaining every original entry. */
++	static const char wifi_xpc_source[] = "/private/var/ngpu/xpc";
++	static const char wifi_xpc_point[] = "/System/Library/xpc";
++	static volatile int wifi_cache_stage, wifi_cache_status;
++	native_gpu_addon_mount(p, scratch, 0x600, wifi_xpc_source, sizeof(wifi_xpc_source),
++	    wifi_xpc_point, sizeof(wifi_xpc_point), "/System/Library/xpc/foreground_user_endpoints.plist",
++	    "/System/Library/xpc/launchd.plist", &wifi_cache_stage, &wifi_cache_status);
++	printf("wifi: launchd cache mount stage %d status %d\n", wifi_cache_stage, wifi_cache_status);
++	/* xpcproxy's system policy requires a system executable entry point. */
++	static const char wifi_bin_source[] = "/private/var/ngpu/wifi-bin", wifi_bin_point[] = "/usr/libexec";
++	static volatile int wifi_bin_stage, wifi_bin_status;
++	native_gpu_addon_mount(p, scratch, 0x600, wifi_bin_source, sizeof(wifi_bin_source),
++	    wifi_bin_point, sizeof(wifi_bin_point), "/usr/libexec/launchd_cache_loader",
++	    "/usr/libexec/unixnu-wpa_supplicant", &wifi_bin_stage, &wifi_bin_status);
++	printf("wifi: service executable mount stage %d status %d\n", wifi_bin_stage, wifi_bin_status);
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -8923,11 +8923,22 @@
+ 	}
+ 
+ 	if (total_size > MLEN) {
+-		os_atomic_inc(&kevtstat.kes_toobig, relaxed);
+-		return EMSGSIZE;
+-	}
+-
+-	m = m_get(wait, MT_DATA);
++		/* 24A446 Apple80211 association completion: interface and result. */
++		if (event_msg->vendor_code != KEV_VENDOR_APPLE ||
++		    event_msg->kev_class != KEV_IEEE80211_CLASS ||
++		    event_msg->kev_subclass != 1 || event_msg->event_code != 9 ||
++		    event_msg->dv[0].data_length != 16 ||
++		    event_msg->dv[1].data_length != 540 ||
++		    event_msg->dv[2].data_length != 0 ||
++		    total_size != KEV_MSG_HEADER_SIZE + 16 + 540 ||
++		    total_size > MCLBYTES) {
++			os_atomic_inc(&kevtstat.kes_toobig, relaxed);
++			return EMSGSIZE;
++		}
++		m = m_getcl(wait, MT_DATA, 0);
++	} else {
++		m = m_get(wait, MT_DATA);
++	}
+ 	if (m == 0) {
+ 		os_atomic_inc(&kevtstat.kes_nomem, relaxed);
+ 		return ENOMEM;

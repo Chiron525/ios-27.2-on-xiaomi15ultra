@@ -1,0 +1,161 @@
+--- a/ArmSmmu4KAudit.c
++++ b/ArmSmmu4KAudit.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: MIT */
+ #include "ArmSmmu4KAudit.h"
+ #define PAGE UINT64_C(4096)
++#define BLOCK (PAGE * 512)
+ #define ADDRESS UINT64_C(0x0000fffffffff000)
+ typedef struct {
+     const ArmSmmu4KTableIo *io;
+@@ -10,6 +11,7 @@
+     ArmSmmu4KTableAuditResult *r;
+     size_t range;
+     uint64_t offset;
++    int allow_l2;
+ } Walk;
+ static int intersects(uint64_t a,uint64_t an,uint64_t b,uint64_t bn)
+ {return a<b+bn && b<a+an;}
+@@ -56,6 +58,25 @@
+     }
+     return leaves==b->leaf_pages?ArmSmmu4KSuccess:ArmSmmu4KStateMismatch;
+ }
++static ArmSmmu4KStatus audit_leaf(Walk *w,uint64_t descriptor,uint64_t bytes)
++{
++    if(w->range==w->a->range_count)return ArmSmmu4KStateMismatch;
++    const ArmSmmu4KRange *range=&w->a->ranges[w->range];
++    uint64_t iova=range->iova+w->offset,physical=range->physical+w->offset;
++    if(bytes>range->bytes-w->offset || ((iova|physical)&(bytes-1)))return ArmSmmu4KStateMismatch;
++    uint64_t expected=physical|(bytes==PAGE?3u:1u)|(1u<<11)|(1u<<10)|((uint64_t)range->shareability<<8);
++    if(!(range->permissions&ArmSmmu4KExecute))expected|=UINT64_C(3)<<53;
++    if(!(range->permissions&ArmSmmu4KPrivileged))expected|=1u<<6;
++    if(!(range->permissions&ArmSmmu4KWrite))expected|=1u<<7;
++    if(range->writeback)expected|=1u<<2;
++    w->r->expected_descriptor=expected;
++    if(w->r->iova!=iova || descriptor!=expected)return ArmSmmu4KStateMismatch;
++    w->r->leaf_pages+=(size_t)(bytes/PAGE);
++    w->offset+=bytes;
++    if(w->offset==range->bytes){++w->range;w->offset=0;}
++    return ArmSmmu4KSuccess;
++}
++
+ static ArmSmmu4KStatus walk(Walk *w,uint64_t table,unsigned level,uint64_t base)
+ {
+     if((table&4095) || table<w->c->table_physical ||
+@@ -76,43 +97,44 @@
+         if(w->io->read_descriptor(w->io->cookie,table+8*i,&d))return ArmSmmu4KIoError;
+         w->r->descriptor=d;
+         if(!d)continue;
+-        if(i>=(1u<<width) || (d&3)!=3)return ArmSmmu4KStateMismatch;
+-        if(level<3) {
+-            if(d!=((d&ADDRESS)|3))return ArmSmmu4KStateMismatch;
+-            ArmSmmu4KStatus status=walk(w,d&ADDRESS,level+1,base|((uint64_t)i<<shift));
+-            if(status)return status;
++        if(i>=(1u<<width))return ArmSmmu4KStateMismatch;
++        ArmSmmu4KStatus status;
++        if(level==3 && (d&3)==3) {
++            status=audit_leaf(w,d,PAGE);
++        } else if(level==2 && w->allow_l2 && (d&3)==1) {
++            status=audit_leaf(w,d,BLOCK);
++        } else if(level<3 && d==((d&ADDRESS)|3)) {
++            status=walk(w,d&ADDRESS,level+1,base|((uint64_t)i<<shift));
+         } else {
+-            if(w->range==w->a->range_count)return ArmSmmu4KStateMismatch;
+-            const ArmSmmu4KRange *r=&w->a->ranges[w->range];
+-            uint64_t expected=(r->physical+w->offset)|3|(1u<<11)|(1u<<10)|((uint64_t)r->shareability<<8);
+-            if(!(r->permissions&ArmSmmu4KExecute))expected|=UINT64_C(3)<<53;
+-            if(!(r->permissions&ArmSmmu4KPrivileged))expected|=1u<<6;
+-            if(!(r->permissions&ArmSmmu4KWrite))expected|=1u<<7;
+-            if(r->writeback)expected|=1u<<2;
+-            w->r->expected_descriptor=expected;
+-            if(w->r->iova!=r->iova+w->offset || d!=expected)return ArmSmmu4KStateMismatch;
+-            ++w->r->leaf_pages;w->offset+=PAGE;
+-            if(w->offset==r->bytes){++w->range;w->offset=0;}
++            return ArmSmmu4KStateMismatch;
+         }
++        if(status)return status;
+     }
+     /* Empty intermediate tables are not part of the declared resource graph. */
+     return w->r->leaf_pages>initial_leaves?ArmSmmu4KSuccess:ArmSmmu4KStateMismatch;
+ }
+-ArmSmmu4KStatus ArmSmmu4KAuditTables(const ArmSmmu4KTableIo *io,
++static ArmSmmu4KStatus audit_tables(const ArmSmmu4KTableIo *io,
+     const ArmSmmu4KConfig *c,const ArmSmmu4KResult *b,const ArmSmmu4KAuditRegion *a,
+-    uint64_t root,ArmSmmu4KTableAuditResult *r)
++    uint64_t root,ArmSmmu4KTableAuditResult *r,int allow_l2)
+ {
+     if(!r)return ArmSmmu4KArgument;*r=(ArmSmmu4KTableAuditResult){0};
+     if(!io || !io->read_descriptor)return ArmSmmu4KArgument;
+     ArmSmmu4KStatus status=validate(c,b,a,root);if(status)return status;
+     for(size_t i=0;i<a->capacity_pages;++i)a->visited[i]=0;
+-    Walk w={io,c,b,a,r,0,0};
++    Walk w={io,c,b,a,r,0,0,allow_l2};
+     uint64_t base=b->upper_region?UINT64_MAX-(UINT64_C(1)<<c->input_bits)+1:0;
+     status=walk(&w,root,b->start_level,base);if(status)return status;
+     if(r->table_pages!=b->table_pages || r->leaf_pages!=b->leaf_pages || w.range!=a->range_count)
+         return ArmSmmu4KStateMismatch;
+     r->complete=1;return ArmSmmu4KSuccess;
+ }
++ArmSmmu4KStatus ArmSmmu4KAuditTables(const ArmSmmu4KTableIo *io,
++    const ArmSmmu4KConfig *c,const ArmSmmu4KResult *b,const ArmSmmu4KAuditRegion *a,
++    uint64_t root,ArmSmmu4KTableAuditResult *r)
++{
++    return audit_tables(io,c,b,a,root,r,0);
++}
++
+ static ArmSmmu4KStatus pair_validate(const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a)
+ {
+     if(!c || !a || !a->io.read_descriptor || (!c->lower && !c->upper) ||
+@@ -141,10 +163,10 @@
+     return ArmSmmu4KSuccess;
+ }
+ static ArmSmmu4KStatus regions(const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a,
+-    uint64_t lower,uint64_t upper,ArmSmmu4KAuditResult *r)
++    uint64_t lower,uint64_t upper,ArmSmmu4KAuditResult *r,int allow_l2)
+ {
+     ArmSmmu4KStatus status;
+-    if(c->lower){r->phase=2;status=ArmSmmu4KAuditTables(&a->io,c->lower,c->lower_tables,a->lower,lower,&r->lower);if(status)return status;}
++    if(c->lower){r->phase=2;status=audit_tables(&a->io,c->lower,c->lower_tables,a->lower,lower,&r->lower,allow_l2);if(status)return status;}
+     if(c->upper){r->phase=3;status=ArmSmmu4KAuditTables(&a->io,c->upper,c->upper_tables,a->upper,upper,&r->upper);if(status)return status;}
+     return ArmSmmu4KSuccess;
+ }
+@@ -153,16 +175,16 @@
+ {
+     if(!r)return ArmSmmu4KArgument;*r=(ArmSmmu4KAuditResult){0};
+     ArmSmmu4KStatus status=pair_validate(c,a);if(status)return status;
+-    status=regions(c,a,c->lower?c->lower_tables->root_physical:0,c->upper?c->upper_tables->root_physical:0,r);
++    status=regions(c,a,c->lower?c->lower_tables->root_physical:0,c->upper?c->upper_tables->root_physical:0,r,0);
+     if(!status){r->phase=4;r->complete=1;}return status;
+ }
+-ArmSmmu4KStatus ArmSmmu4KObserveAuditedContext(const ArmSmmu4KIo *io,unsigned bank,
+-    const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a,ArmSmmu4KAuditResult *r)
++static ArmSmmu4KStatus observe_audited_context(const ArmSmmu4KIo *io,unsigned bank,
++    const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a,ArmSmmu4KAuditResult *r,int allow_l2)
+ {
+     if(!r)return ArmSmmu4KArgument;*r=(ArmSmmu4KAuditResult){0};
+     ArmSmmu4KStatus status=pair_validate(c,a);if(status)return status;
+     r->phase=1;status=ArmSmmu4KObserveOwnedContext(io,bank,c,&r->before);if(status)return status;
+-    status=regions(c,a,r->before.readback.ttbr0&ADDRESS,r->before.readback.ttbr1&ADDRESS,r);if(status)return status;
++    status=regions(c,a,r->before.readback.ttbr0&ADDRESS,r->before.readback.ttbr1&ADDRESS,r,allow_l2);if(status)return status;
+     r->phase=5;status=ArmSmmu4KObserveOwnedContext(io,bank,c,&r->after);if(status)return status;
+     /* Each complete image independently matched the same immutable expected
+      * context, including capabilities, ASID, roots, MAIR and granules. */
+@@ -170,3 +192,18 @@
+         return ArmSmmu4KStateMismatch;
+     r->phase=6;r->complete=1;return ArmSmmu4KSuccess;
+ }
++
++ArmSmmu4KStatus ArmSmmu4KObserveAuditedContext(const ArmSmmu4KIo *io,unsigned bank,
++    const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a,ArmSmmu4KAuditResult *r)
++{
++    return observe_audited_context(io,bank,c,a,r,0);
++}
++
++/* Explicit opt-in for this board's lower UFS translation region. Every
++ * block must lie wholly inside one declared range with identical attributes. */
++ArmSmmu4KStatus XuanyuanUfsObserveAuditedContext(const ArmSmmu4KIo *io,unsigned bank,
++    const ArmSmmu4KContextConfig *c,const ArmSmmu4KAuditConfig *a,ArmSmmu4KAuditResult *r)
++{
++    if(!c || !c->lower || c->upper)return ArmSmmu4KArgument;
++    return observe_audited_context(io,bank,c,a,r,1);
++}

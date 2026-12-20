@@ -1,0 +1,26 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2104,6 +2104,23 @@
+ 	boot_progress_exit(proc_getpid(p),p->p_name,rv,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++	/* XY_24B119_DIE_LOG */
++	{
++		uint32_t xy_ns = p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0;
++		uint64_t xy_code = p->p_exit_reason ? p->p_exit_reason->osr_code : 0;
++		int xy_key = (strcmp(p->p_name, "chronod") == 0 ||
++		    strcmp(p->p_name, "PosterBoard") == 0 ||
++		    strcmp(p->p_name, "SpringBoard") == 0 ||
++		    strcmp(p->p_name, "backboardd") == 0 ||
++		    strcmp(p->p_name, "suggestd") == 0);
++		if (xy_key || WIFSIGNALED(rv) || xy_ns != 0) {
++			static uint32_t xy_die_cnt = 0;
++			if (xy_key || os_atomic_inc_orig(&xy_die_cnt, relaxed) < 64) {
++				kprintf("XGPU DIE pid=%d rv=0x%x ns=%u code=0x%llx name=%s\n",
++				    proc_getpid(p), rv, xy_ns, (unsigned long long)xy_code, p->p_name);
++			}
++		}
++	}
+ 
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);

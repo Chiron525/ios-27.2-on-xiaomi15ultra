@@ -1,0 +1,23 @@
+version = 1
+[boot]
+timeout = 0
+default = "xnu"
+[kits]
+autoload = false
+[[entry]]
+id = "xnu"
+title = "xuanyuan 24B119 iOS 27.2 iPhone19,7 Phase3 (360s Audio+FastBoot Verify)"
+type = "xnu"
+path = "Payloads/kernel.macho"
+initrd = "Payloads/scratch-data.img"
+args = "native-source-storage=1 native-ufs-root=1 xds=2 xuk=256 xy-ufs-cache=1024 xy-ufs-bulk=1 xy-ufs-demand=1 -apfs_shared_datavolume owner-dataprotect=1 no-lc=1 dada-log=1 xuanyuan-seed-data=3 cs_integrity_skip=1 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-gop=1 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1 offline-legacy-unit-scale=3 offline-legacy-phase=4 offline-mobile-graphics-client=1 gpu-addon=1 sheng-gpu-addon=1 xuanyuan-gpu-s0=1 xuanyuan-gpu-s1=1 xuanyuan-gpu-s2=1 xuanyuan-gpu-s3=6 xgd=1 xgv=16 xgp=1 a830dv=1 xpool=768 gpu-prime=0 fb-bgra=1 vsync=120 xy-drr=1 xads=8 xwf=5 xflip=7 xysw=4 xy-quiet-frame=1 xy-async-frame=1 ca-memoryless=0 smp=1 smp-gic=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 xt=1 xpk=1 xy-key-notify=1 xbl=1 xpw=1 aks=1 aks-sls=3 panic_on_crash_disabled=1 -no_slto_panic kt_fixed_zones=120 xy-ignore-critical-exit=1 disable-watchdogd=1 debug=334 use_contiguous_hint=0 owner-staged-apps=1 appsync=1 xy-return-sec=780"
+[[entry]]
+id = "reset"
+title = "Restart"
+type = "action"
+action = "reset"
+[[entry]]
+id = "shutdown"
+title = "Power off"
+type = "action"
+action = "shutdown"

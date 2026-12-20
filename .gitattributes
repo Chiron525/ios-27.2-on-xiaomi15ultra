@@ -1,0 +1,17 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.inc text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.dts text eol=lf
+*.dtsi text eol=lf
+*.json text eol=lf
+*.patch text eol=lf -whitespace
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

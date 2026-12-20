@@ -1,0 +1,9 @@
+# Copy to local.toml (ignored by Git) to override local feed or proprietary input paths.
+# Do NOT commit secrets, IPSW paths containing private tokens, or temporary Wi-Fi passphrases.
+
+[local]
+unixnu = "~/work/xuanyuan-24A446/UniXNU"
+ipsw = "/path/to/iPadOS_27.0.1_24A446_Restore.ipsw"
+peach_fw = "/path/to/peach-fw"
+ganges_fw = "/path/to/ganges-fw"
+out = "./out"

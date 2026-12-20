@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// Xiaomi 15 Ultra (xuanyuan) hardware description for the common ADT generator.
+// The SoC DTSI owns CPU topology, GIC and controller registers; this board adds
+// its memory, reservations and ADT exports.
+//
+// Values measured on 25019PNF3C / OS3.0.8.0.WOACNXM on 2026-11-06:
+//   - /proc/device-tree/memory/reg (runtime FDT, root)
+//   - /proc/iomem, runtime.dts
+//   - GPT tables dumped from every UFS LUN (4096-byte logical sectors)
+/dts-v1/;
+
+/include/ "sm8750.dtsi"
+
+/ {
+    model = "Xiaomi 15 Ultra";
+    compatible = "xiaomi,xuanyuan", "qcom,sm8750";
+    #address-cells = <2>;
+    #size-cells = <2>;
+
+    /*
+     * The stock FDT and UEFI agree on a contiguous high DRAM range formed by
+     * the 5 GiB and 8 GiB banks at 0x8c0000000 and 0xa00000000. DarwinBoot
+     * requests 8 GiB within this range and chooses its aligned start.
+     */
+    memory@8c0000000 {
+        device_type = "memory";
+        reg = <0x08 0xc0000000 0x03 0x40000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        /* PIL holds the signed DSP and peripheral firmware images. */
+        pil_region: firmware@89e00000 {
+            reg = <0x0 0x89e00000 0x0 0x19700000>;
+            no-map;
+        };
+
+        /* Low, identity-addressed arena used by the two PCIe0 streams. */
+        wifi_dma_region: wifi-dma@e3800000 {
+            reg = <0x0 0xe3800000 0x0 0x08000000>;
+            no-map;
+        };
+
+        /* [measured] runtime.dts:726 splash_region, 43 MiB contiguous. */
+        splash_region: framebuffer@fc800000 {
+            label = "cont_splash_region";
+            reg = <0x0 0xfc800000 0x0 0x2b00000>;
+            no-map;
+        };
+    };
+};
+
+&ufs {
+    status = "okay";
+};
+
+/* The SoC DTSI ships every core disabled; the board enables all eight. */
+&cpu0 { status = "okay"; };
+&cpu1 { status = "okay"; };
+&cpu2 { status = "okay"; };
+&cpu3 { status = "okay"; };
+&cpu4 { status = "okay"; };
+&cpu5 { status = "okay"; };
+&cpu6 { status = "okay"; };
+&cpu7 { status = "okay"; };
+
+

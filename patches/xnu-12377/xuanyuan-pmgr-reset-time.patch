@@ -1,0 +1,84 @@
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -60,8 +60,8 @@
+ extern uint64_t mach_absolutetime_asleep;
+ #else
+ extern uint64_t wake_abstime;
++#endif
+ static uint64_t wake_conttime = UINT64_MAX;
+-#endif
+ 
+ extern volatile uint32_t debug_enabled;
+ extern _Atomic unsigned int cluster_type_num_active_cpus[MAX_CPU_TYPES];
+@@ -1301,24 +1301,19 @@
+ uint64_t
+ ml_get_time_since_reset(void)
+ {
+-#if HAS_CONTINUOUS_HWCLOCK
+-	if (wake_conttime == UINT64_MAX) {
++	uint64_t reset_time = os_atomic_load(&wake_conttime, acquire);
++	if (reset_time == UINT64_MAX) {
+ 		return UINT64_MAX;
+-	} else {
+-		return mach_continuous_time() - wake_conttime;
+-	}
+-#else
+-	/* The timebase resets across S2R, so just return the raw value. */
+-	return ml_get_hwclock();
+-#endif
+-}
+-
+-void
+-ml_set_reset_time(__unused uint64_t wake_time)
+-{
+-#if HAS_CONTINUOUS_HWCLOCK
+-	wake_conttime = wake_time;
+-#endif
++	}
++
++	uint64_t now = mach_continuous_time();
++	return now >= reset_time ? now - reset_time : UINT64_MAX;
++}
++
++void
++ml_set_reset_time(uint64_t wake_time)
++{
++	os_atomic_store(&wake_conttime, wake_time, release);
+ }
+ 
+ uint64_t
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -1004,13 +1004,15 @@
+ 			rtclock_base_abstime += timebase_offset;
+ 		}
+ #endif
+-		/* On initial boot, initialize time_since_reset to CNTPCT_EL0. */
+-		ml_set_reset_time(ml_get_hwclock());
+ 	}
+ 
+ 	cdp->cpu_decrementer = 0x7FFFFFFFUL;
+ 	cdp->cpu_timebase = timebase_offset;
+ 	cdp->cpu_base_timebase = rtclock_base_abstime;
++	if (from_boot) {
++		/* Record the reset in the epoch used by the elapsed-time reader. */
++		ml_set_reset_time(mach_continuous_time());
++	}
+ }
+ 
+ int
+--- a/osfmk/arm/machine_routines.h
++++ b/osfmk/arm/machine_routines.h
+@@ -763,10 +763,8 @@
+ uint64_t ml_get_time_since_reset(void);
+ 
+ /*
+- * Called by ApplePMGR to set wake time.  Units and epoch are identical
+- * to mach_continuous_time().  Has no effect on !HAS_CONTINUOUS_HWCLOCK
+- * chips.  If wake_time == UINT64_MAX, that means the wake time is
+- * unknown and calls to ml_get_time_since_reset() will return UINT64_MAX.
++ * Set the reset time in the same units and epoch as mach_continuous_time().
++ * UINT64_MAX marks an unknown reset time for ml_get_time_since_reset().
+  */
+ void ml_set_reset_time(uint64_t wake_time);
+ 

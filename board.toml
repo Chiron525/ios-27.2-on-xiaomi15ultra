@@ -1,0 +1,78 @@
+schema_version = 2
+
+[board]
+name = "xuanyuan"
+description = "Xiaomi 15 Ultra native arm64e iOS 27.2 (24B119 / iPhone19,7) bring-up"
+soc = "SM8750"
+soc_source = "sm8750"
+os_profile = "ios-27.2-24B119"
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+
+[kernel]
+defconfig = "xuanyuan_ipados27_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8750.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "device:patches/xnu-12377/series", "os:patches/xnu/series"]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+]
+
+[kernel.prelink]
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"]
+
+[device_tree]
+source = "device:dts/xuanyuan.dts"
+include_dirs = ["soc:dts"]
+
+[payload.adt]
+owned_memory_size = "0x200000000"
+chip_id = "8160"
+packed_data_ramdisk = true
+
+[ipsw]
+product = "iPhone19,7"
+device_class = "v64sap"
+board_id = 18
+
+# Runtime identity and artwork geometry extracted from 24B119 DeviceTree.v64sap.im4p (iPhone 18 Pro Max global).
+[adt.root.string]
+model = "iPhone19,7"
+compatible = "V64sAP"
+target-type = "V64s"
+target-sub-type = "V64sAP"
+
+[adt.chosen.u32]
+board-id = 18
+
+[adt.product.string]
+model = "V64sAP"
+unique-model = "V64sAP"
+sub-product-type = "iPhone19,7"
+product-name = "iPhone 18 Pro Max"
+product-description = "iPhone 18 Pro Max"
+compatible-device-fallback = "iPhone18,2"
+artwork-device-idiom = "phone"
+artwork-display-gamut = "P3"
+
+[adt.product.u32]
+artwork-device-subtype = 2868
+artwork-scale-factor = 3
+thin-bezel = 1
+
+[adt.product.bytes]
+display-corner-radius = "3e00000001000000"
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2

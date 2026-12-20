@@ -1,0 +1,77 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -103,12 +103,14 @@
+ // as the core takes to leave idle. The rows of armcpu_stats_row measure that time (timer late, in idle).
+ static uint32_t gIdleLatencyNs = 0;
+ // Platform sleep (see the functions above ArmCpu::enableCPUTimeBase).
++// xuanyuan installs its platform-suspend hook after checking PSCI and the timer.
+ static bool gSleepEnabled = false;                         // platform-sleep=1
+ static bool gSleepHvc = false;                             // the PSCI conduit, from /psci
+ static uint32_t gSleepWakeAfterS = 0;                      // platform-sleep-wake-after=<seconds>; 0 none
+ static const struct armcpu_sleep_board *volatile gSleepBoard = nullptr;
+ static const uint32_t kVirtualTimerPpi = 27;
+ static bool psciConduit (bool *hvc);
++static int64_t psciCall (bool hvc, uint64_t function, uint64_t a, uint64_t b, uint64_t c);
+ static void armcpuPlatformSleep (boolean_t bootCpu);
+ 
+ class ArmCpu : public IOCPU {
+@@ -590,17 +592,6 @@
+     __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (bootMpidr));
+     armcpu_boot_mpidr = static_cast<uint32_t> (bootMpidr);
+     if ((!skipGic && !prepareGic ()) || !IOCPU::start (provider)) { return false; }
+-    // Platform sleep: the hook goes in only with the switch on and a PSCI conduit to turn cores off; otherwise ml_arm_sleep keeps its
+-    // own path and the system keeps its sleep-disabled default.
+-    unsigned sleep = 0;
+-    PE_parse_boot_argn ("platform-sleep", &sleep, sizeof (sleep));
+-    unsigned wakeAfter = 0;
+-    PE_parse_boot_argn ("platform-sleep-wake-after", &wakeAfter, sizeof (wakeAfter));
+-    gSleepWakeAfterS = wakeAfter;
+-    if (sleep == 1 && &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
+-      gSleepEnabled = true;
+-      arm64_platform_sleep_hook = &armcpuPlatformSleep;
+-    }
+   }
+   cpuName = OSSymbol::withCStringNoCopy ("ARM architectural boot CPU");
+   if (cpuName == nullptr) { return false; }
+@@ -639,6 +630,23 @@
+   if (status != KERN_SUCCESS) { panic ("ArmCpu: CPU %u registration failed: %d", logicalId, status); }
+   armcpu_registered = 1;
+   if (!bootInitialized) { initCPU (true); }
++  // The timer is the only configured xuanyuan wake source so far.
++  unsigned platformSleep = 0;
++  unsigned wakeAfter = 0;
++  PE_parse_boot_argn ("platform-sleep", &platformSleep, sizeof (platformSleep));
++  PE_parse_boot_argn ("platform-sleep-wake-after", &wakeAfter, sizeof (wakeAfter));
++  if (platformSleep == 1 && wakeAfter != 0 && gCounterHz != 0 &&
++      &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
++    constexpr uint64_t psciFeatures = 0x8400000a;
++    constexpr uint64_t psciCpuOff = 0x84000002;
++    constexpr uint64_t psciCpuOn64 = 0xc4000003;
++    if (static_cast<int32_t> (psciCall (gSleepHvc, psciFeatures, psciCpuOff, 0, 0)) >= 0 &&
++        static_cast<int32_t> (psciCall (gSleepHvc, psciFeatures, psciCpuOn64, 0, 0)) >= 0) {
++      gSleepWakeAfterS = wakeAfter;
++      __atomic_store_n (&gSleepEnabled, true, __ATOMIC_RELEASE);
++      __atomic_store_n (&arm64_platform_sleep_hook, &armcpuPlatformSleep, __ATOMIC_RELEASE);
++    }
++  }
+   registerService ();
+   __atomic_store_n (&gBootRegistered, 1U, __ATOMIC_RELEASE);
+   drainPending ();
+@@ -1043,7 +1051,7 @@
+ // wake sources, then returns, and the patch resumes it through arm_init_cpu's wake path.
+ extern "C" int armcpu_sleep_register (const struct armcpu_sleep_board *board)
+ {
+-  if (!gSleepEnabled) { return KERN_NOT_SUPPORTED; }
++  if (!__atomic_load_n (&gSleepEnabled, __ATOMIC_ACQUIRE)) { return KERN_NOT_SUPPORTED; }
+   __atomic_store_n (&gSleepBoard, board, __ATOMIC_RELEASE);
+   return 0;
+ }
+@@ -1214,7 +1222,7 @@
+   armcpu_quiesce_calls=armcpu_quiesce_calls+1;
+   // System sleep: XNU's cpu_sleep (no USE_APPLEARMSMP on this kernel) only calls this, and a return is a "zombie processor" panic.
+   // ml_arm_sleep takes the core to the platform hook above; the boot core comes back through arm_init_cpu, never here.
+-  if (gSleepEnabled && ml_is_quiescing ()) {
++  if (__atomic_load_n (&gSleepEnabled, __ATOMIC_ACQUIRE) && ml_is_quiescing ()) {
+     enableCPUTimeBase (false);
+     ml_arm_sleep ();
+   }

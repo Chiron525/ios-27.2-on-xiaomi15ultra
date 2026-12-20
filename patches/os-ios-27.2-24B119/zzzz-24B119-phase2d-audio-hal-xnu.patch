@@ -1,0 +1,18 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8725,6 +8725,15 @@
+ 	    wifi_bin_point, sizeof(wifi_bin_point), "/usr/libexec/launchd_cache_loader",
+ 	    "/usr/libexec/unixnu-wpa_supplicant", &wifi_bin_stage, &wifi_bin_status);
+ 	printf("wifi: service executable mount stage %d status %d\n", wifi_bin_stage, wifi_bin_status);
++	/* Mount the board's AudioServerPlugIn bundle alongside the system HAL plug-ins. */
++	static const char audio_source[] = "/private/var/ngpu/audio", audio_point[] = "/System/Library/Audio/Plug-Ins/HAL";
++	volatile int audio_stage = 0, audio_status = -1;
++	native_gpu_addon_mount(p, scratch, 0xa00, audio_source, sizeof(audio_source),
++	    audio_point, sizeof(audio_point),
++	    "/System/Library/Audio/Plug-Ins/HAL/BuiltinAudioPlugin.driver",
++	    "/System/Library/Audio/Plug-Ins/HAL/XuanyuanAudio.driver/Info.plist",
++	    &audio_stage, &audio_status);
++	printf("XGPU AUDIO HAL mount stage=%d status=%d\n", audio_stage, audio_status);
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);

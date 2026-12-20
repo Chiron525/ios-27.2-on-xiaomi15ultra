@@ -1,0 +1,41 @@
+# Required proprietary inputs for Xiaomi 15 Ultra (xuanyuan, SM8750, iOS 27.2 / 24B119).
+# Per UniXNU policy, NEVER commit Apple IPSWs, kernelcaches, disk images, trust caches,
+# Data seeds, or Qualcomm/Xiaomi vendor firmware binaries to Git.
+# Place extracted files under .cache/firmware/ locally before building.
+#
+# Format: relative_path | source | notes
+
+# Apple iOS 27.2 (24B119, iPhone19,7 / v64sap) user-supplied IPSW inputs
+apple/ios-27.2-24B119/iPhone19,7_27.2_24B119_Restore.ipsw | User-supplied Apple IPSW | OS/SystemOS root windows, donor kernelcache, DeviceTree
+apple/ios-27.2-24B119/txm.bin | Apple 24B119 IPSW BuildManifest TXM | Strict XnuPrelink reference
+
+# Qualcomm SM8750 Adreno 830 GPU firmware (extracted from stock Xiaomi 15 Ultra vendor_fw)
+firmware/qcom/sm8750/gen80200_sqe.fw | Xiaomi 15 Ultra stock firmware | Adreno 830 CP SQE microcode
+firmware/qcom/sm8750/gen80200_gmu.bin | Xiaomi 15 Ultra stock firmware | Adreno 830 GMU firmware
+firmware/qcom/sm8750/gen80200_zap.mbn | Xiaomi 15 Ultra stock firmware | Adreno 830 ZAP shader
+
+# Qualcomm SM8750 ADSP / Audio / Sensors firmware
+firmware/qcom/sm8750/adsp.mdt | Xiaomi 15 Ultra stock firmware | ADSP subsystem + SSC sensors + AudioReach
+firmware/qcom/sm8750/adsp_dtb.mdt | Xiaomi 15 Ultra stock firmware | ADSP device tree
+firmware/qcom/sm8750/adspr.jsn | Xiaomi 15 Ultra stock firmware | ADSP service registry
+firmware/qcom/sm8750/adsps.jsn | Xiaomi 15 Ultra stock firmware | ADSP sensors registry
+
+# Qualcomm SM8750 MPSS Baseband & GNSS firmware
+firmware/qcom/sm8750/modem.mdt | Xiaomi 15 Ultra stock firmware | MPSS cellular + QMI_LOC dual/tri-band GNSS
+firmware/qcom/sm8750/modem_dtb.mdt | Xiaomi 15 Ultra stock firmware | MPSS device tree
+
+# Qualcomm Peach (WCN7880 / QCN9274 PCIe 17cb:110e) Wi-Fi firmware
+firmware/peach/amss.bin | Xiaomi 15 Ultra stock firmware | Ath12kWifi MHI Mission Mode
+firmware/peach/m3.bin | Xiaomi 15 Ultra stock firmware | Ath12kWifi MHI loader
+firmware/peach/board-2.bin | Xiaomi 15 Ultra stock firmware | Ath12kWifi QMI BDF
+firmware/peach/regdb.bin | Xiaomi 15 Ultra stock firmware | Regulatory domain database
+
+# Qualcomm Ganges Bluetooth UART firmware
+firmware/ganges/crbtfw*.tlv | Xiaomi 15 Ultra stock firmware | QcaBluetooth UART patch
+firmware/ganges/crnv*.bin | Xiaomi 15 Ultra stock firmware | QcaBluetooth NV config
+
+# Qualcomm SM8750 Iris VPU video codec firmware
+firmware/qcom/sm8750/vpu33_4v.mbn | Xiaomi 15 Ultra stock firmware | QcomIris hardware video decode
+
+# Local device rescue backup (MUST be captured and verified locally before any 1-shot boot)
+rescue/stock-boot_a.img | Local device backup (NEVER commit) | Safe Android slot-A fallback

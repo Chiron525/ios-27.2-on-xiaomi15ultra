@@ -1,0 +1,99 @@
+schema_version = 1
+
+[board]
+name = "xuanyuan"
+description = "Xiaomi 15 Ultra (SM8750, Adreno 830) native arm64e iOS 27.2 (24B119)"
+soc = "SM8750"
+os_profile = "ios-27.2-24B119"
+latest_verified_baseline = "Boot 385 (Wave 78 Dual/Tri-Band GNSS) / Boot 380 Gold"
+latest_experimental = "Boot 386 (Wave 79 Cold-Operation Stutter Fix - Stage 1)"
+
+[[area]]
+id = "kernel-smp-isa"
+status = "verified"
+verification = "device"
+summary = "XNU 12377 (24B119) 8-core Oryon SMP, T8160 PAUTH_LR page rewrite + fast EL0 CSSC handler, 42/42 FP_ARITH=0"
+
+[[area]]
+id = "storage-ufs"
+status = "verified"
+verification = "device"
+summary = "SM8750 UFS 4.0 SMMU read-only SystemOS/OS + persistent APFS Data overlay, lun5_phys_wr=0, upstream PR #403 swap-in I/O tier boost"
+
+[[area]]
+id = "gpu-adreno830"
+status = "verified"
+verification = "device"
+summary = "Adreno 830 GMU/HFI/SMMU/DCVS + AdrenoMetal/Turnip (dual CSSC=0), 102-110 FPS PvZ; Wave 79 iOS shared system shader cache path moving off /private/var/tmp in Boot 387"
+
+[[area]]
+id = "display-120hz"
+status = "verified"
+verification = "device"
+summary = "MIPI DSI 120Hz async scanout, hardware backlight, DRR, 29-scenario animation bench 102-115 FPS, drr_panel_fail=0"
+
+[[area]]
+id = "input-touch-buttons"
+status = "verified"
+verification = "device"
+summary = "Synaptics S3910 SPI/GPI touch + PMIC PON power/volume HID"
+
+[[area]]
+id = "wifi-awdl"
+status = "verified"
+verification = "device"
+summary = "Qualcomm Peach WCN7880 Ath12kWifi 2.4/5GHz STA + concurrent AWDL (21/21 snapshots)"
+
+[[area]]
+id = "bluetooth"
+status = "verified"
+verification = "device"
+summary = "Qualcomm Ganges UART QcaBluetooth + AWDL coexistence"
+
+[[area]]
+id = "cellular-dsds"
+status = "verified"
+verification = "device"
+summary = "SM8750 MPSS + IPA dual physical SIM (DSDS), 4G/5G SA cellular data and voice call, lun5_phys_wr=0"
+
+[[area]]
+id = "gnss-dual-triband"
+status = "verified"
+verification = "device"
+summary = "MPSS QMI_LOC 0x00E0 (multiband) + 0x00E7 (triband) + TLV 0x11/0x12/0x13 + xuanyuan-gnssd -> CoreLocation (10.6m indoors) & Safari navigator.geolocation (12.165m indoors), sig_mask=0x926d9, sv_vis=80, sv_trk=56, sv_dual_freq=18, zero fake coordinates"
+
+[[area]]
+id = "audio-haptics-torch"
+status = "verified"
+verification = "device"
+summary = "ADSP AudioReach + TAS25xx speaker amps + mic + haptics + SPMI PMIC Flash LED torch (25/50/75/off)"
+
+[[area]]
+id = "sensors-ssc"
+status = "partial"
+verification = "device"
+summary = "ADSP SSC + SensorsBridge: gyro/accel/magnetometer/barometer/rotation working; live hardware ALS lux and ear proximity tuning ongoing"
+
+[[area]]
+id = "usb-c-gen2"
+status = "verified"
+verification = "device"
+summary = "SM8750 DWC3 SuperSpeedPlus Gen2 (operatingSSPlus=1, speedEnum=2), Apple usbmuxd/lockdownd, 49/49 verified transfers"
+
+[[area]]
+id = "video-iris"
+status = "verified"
+verification = "device"
+summary = "SM8750 QcomIris hardware video decode pipeline"
+
+[[area]]
+id = "cpufreq-dcvs-coldperf"
+status = "in_progress"
+verification = "device"
+summary = "Wave 79 unlocked XuanyuanCpuFreq cold scaling (750ms touch boost, non-interactive high-load scaling) and A830Dcvs wake/touch/idle (150/650/120ms); Boot 387 will move shared shader cache to /private/var/ngpu/NativeAdrenoMetal.cache"
+
+[[area]]
+id = "camera-camss"
+status = "planned"
+verification = "none"
+summary = "SM8750 CAMSS camera bring-up pending"

@@ -1,0 +1,11 @@
+sheng-platform-power.patch
+ipados27-stack-alignment.patch
+xuanyuan-osmetaclass-vptr-store.patch
+xuanyuan-vfs-context-thread-retain.patch
+xuanyuan-pmgr-reset-time.patch
+xuanyuan-driverkit-platform-function.patch
+xuanyuan-platform-sleep.patch
+xuanyuan-ipados27-bringup.patch
+xuanyuan-ipados27-wallpaper.patch
+xuanyuan-ipados27-wallpaper-panel.patch
+source-storage-runtime.patch

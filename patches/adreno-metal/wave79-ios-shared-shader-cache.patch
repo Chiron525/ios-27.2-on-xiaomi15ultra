@@ -1,0 +1,147 @@
+--- a/drivers/AdrenoMetal/SharedShaderCache.h
++++ b/drivers/AdrenoMetal/SharedShaderCache.h
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
++#include <TargetConditionals.h>
+ #include <string>
+ #include <pwd.h>
+ #include <unistd.h>
+@@ -41,7 +42,9 @@
+     return path;
+ }
+ 
+-// The system shader cache (macOS): one directory the render server fills and every process reads.
++// The system shader cache: one directory the render server fills and every process reads.
++// On iOS the reader path is beside the plugin in /System/Library/Extensions, and the owner allowlist includes mobile.
++// On macOS:
+ // The render server (WindowServer, the user _windowserver) is not the console user, so the per-user directory above serves it alone,
+ // and its sandbox lets it write only its own cache and temporary directories, /private/tmp and /private/var/tmp, while the one
+ // directory every sandbox that may use graphics can read is /Library/GPUBundles (system.sb's system-graphics, the WebKit GPU
+@@ -55,16 +58,24 @@
+ // profile, checksum). gpu-prime-system=0 turns all of it off.
+ namespace systemcache {
+ static const char kWriterPath[] = "/private/var/tmp/NativeAdrenoMetal.cache";
++#if TARGET_OS_OSX
+ static const char kReaderPath[] = "/Library/GPUBundles/NativeAdrenoMetal.cache";
+ static const uint32_t kOwners[] = {0, 88};   // the superuser and _windowserver
++#else
++static const char kReaderPath[] = "/System/Library/Extensions/NativeAdrenoMetal.cache";
++static const uint32_t kOwners[] = {0, 88, 501};
++#endif
+ // The directory this process fills, when the kernel made it for this process's user (or this process is the superuser): never
+ // made here, since /private/var/tmp takes anyone's directories.
+ inline std::string writerDirectory() {
+     struct stat st = {};
+     if (lstat(kWriterPath, &st) || !S_ISDIR(st.st_mode) || (st.st_mode & 0022)) return {};
+-    if (st.st_uid != kOwners[0] && st.st_uid != kOwners[1]) return {};
+-    if (st.st_uid != getuid() && getuid() != 0) return {};
+-    return access(kWriterPath, W_OK) == 0 ? std::string(kWriterPath) : std::string();
++    const uid_t uid = getuid();
++    if (st.st_uid != uid && uid != 0) return {};
++    for (uint32_t owner : kOwners) {
++        if (st.st_uid == owner && access(kWriterPath, W_OK) == 0) return kWriterPath;
++    }
++    return {};
+ }
+ }  // namespace systemcache
+ 
+--- a/drivers/AdrenoMetal/CacheExport.h
++++ b/drivers/AdrenoMetal/CacheExport.h
+@@ -218,16 +218,17 @@
+ 
+ // Import, before the device opens: the image may carry a pack beside the bundle (NativeAdrenoMetal.m2vpack, put there by
+ // scripts/add-gpu-plugin-data.py --pipeline-pack). Its files go into this process's own cache directory, so they carry this process's owner
+-// and mode; a file that is already there with the same size is kept. Files are written beside their place and renamed only once the
+-// whole pack has been read and checked: a damaged pack imports nothing. Returns the number of files written, or -1.
+-static int importStream(PackReader &r, const std::string &directory);
+-static int importPack(const char *pack, const std::string &directory) {
++// and mode. The shared system cache uses 0755 directories and 0644 files. Same-size entries with the expected mode are kept.
++// Files are written beside their place and renamed only once the whole pack has been read and checked: a damaged pack
++// imports nothing. Returns the number of files written, or -1.
++static int importStream(PackReader &r, const std::string &directory, bool readableByAll);
++static int importPack(const char *pack, const std::string &directory, bool readableByAll = false) {
+     if (access(pack, R_OK) != 0) return 0;
+     PackReader r;
+     if (!r.start(pack)) return -1;
+-    return importStream(r, directory);
++    return importStream(r, directory, readableByAll);
+ }
+-static int importStream(PackReader &r, const std::string &directory) {
++static int importStream(PackReader &r, const std::string &directory, bool readableByAll) {
+     static std::atomic<unsigned long long> importSequence{0};
+     const std::string suffix=".import."+std::to_string(getpid())+"."+std::to_string(importSequence.fetch_add(1));
+     std::vector<std::string> written;
+@@ -249,9 +250,23 @@
+         seen.insert(bakedKey(path, size));
+         const std::string full = directory + "/" + path;
+         struct stat st = {};
+-        if (stat(full.c_str(), &st) == 0 && (uint64_t)st.st_size == size) {if (!r.skip(size)) return fail(); continue;}
+-        for (size_t slash = full.find('/', directory.size() + 1); slash != std::string::npos; slash = full.find('/', slash + 1))
+-            mkdir(full.substr(0, slash).c_str(), 0700);
++        const int status = readableByAll ? lstat(full.c_str(), &st) : stat(full.c_str(), &st);
++        const bool keep = status == 0 && (uint64_t)st.st_size == size &&
++                          (!readableByAll || (S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0644));
++        if (!keep || readableByAll) {
++            for (size_t slash = full.find('/', directory.size() + 1); slash != std::string::npos; slash = full.find('/', slash + 1)) {
++                const std::string dir = full.substr(0, slash);
++                mkdir(dir.c_str(), readableByAll ? 0755 : 0700);
++                if (readableByAll) {
++                    struct stat subdir = {};
++                    if (lstat(dir.c_str(), &subdir) || !S_ISDIR(subdir.st_mode) || chmod(dir.c_str(), 0755)) return fail();
++                }
++            }
++        }
++        if (keep) {
++            if (!r.skip(size)) return fail();
++            continue;
++        }
+         written.push_back(full);
+         FILE *out = fopen((full + suffix).c_str(), "wb");
+         if (!out) return fail();
+@@ -262,7 +277,7 @@
+             left -= k;
+         }
+         ok = fclose(out) == 0 && ok;
+-        if (!ok) return fail();
++        if (!ok || (readableByAll && chmod((full + suffix).c_str(), 0644))) return fail();
+     }
+     if (!r.finished()) return fail();
+     int renamed = 0;
+--- a/drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm
++++ b/drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm
+@@ -578,7 +578,12 @@
+             return device;
+         }
+ #else
+-        if (!nativeIsRenderServer()) return device = clientDevice(port);
++        if (!nativeIsRenderServer()) {
++            if (!bootArgSet("gpu-prime-system=0"))
++                native_bridge_metal_system_cache(systemcache::kReaderPath, systemcache::kOwners,
++                                                 sizeof(systemcache::kOwners) / sizeof(systemcache::kOwners[0]), false);
++            return device = clientDevice(port);
++        }
+ #endif
+         // The discovery releases the accelerator port when it is done; the monitor and the scanout client keep using it.
+         if (void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW | RTLD_LOCAL)) {
+@@ -704,11 +709,9 @@
+             strlcat(candidates[4], "/", sizeof candidates[4]);
+         }
+         strlcpy(candidates[5], sharedShaderCacheDirectory().c_str(), sizeof candidates[5]);
+-#if TARGET_OS_OSX
+         // First the system shader cache's directory, where the kernel made it for this process (marker 0x6816): what the render
+         // server compiles and primes there, every process reads (SharedShaderCache.h). Not with gpu-prime-system=0.
+         if (!bootArgSet("gpu-prime-system=0")) strlcpy(candidates[6], systemcache::writerDirectory().c_str(), sizeof candidates[6]);
+-#endif
+         static const unsigned order[] = {6, 5, 4, 0, 1, 2, 3};
+         for (unsigned i : order) {
+             if (device) break;
+@@ -725,7 +728,7 @@
+             // The image's pipeline pack (an earlier boot's export), into this directory before the runtime reads it. Marker 0x6Cnn: files written
+             // (saturated at 0xfe), 0x6Cff the pack was refused.
+             if (char pack[1024]; requestedPath("NativeAdrenoMetal.m2vpack", pack, sizeof pack)) {
+-                const int imported = cacheexport::importPack(pack, candidates[i]);
++                const int imported = cacheexport::importPack(pack, candidates[i], i == 6);
+                 if (imported) gpu->mark(0x6C00 | (imported < 0 ? 0xff : imported > 0xfe ? 0xfe : imported));
+             }
+             // What the device writes in the system cache's directory is readable by everyone; in any other, by this user alone.

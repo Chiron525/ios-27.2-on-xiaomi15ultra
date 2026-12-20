@@ -1,0 +1,23 @@
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -1639,7 +1639,9 @@
+  *
+  * Notes:       Copy cred and thread from argument, if available; else
+  *              initialize with current thread and new cred.  Returns
+- *              with a reference held on the credential.
++ *              with a reference held on the credential and, for a
++ *              context with a referenced thread, an independent thread
++ *              reference.
+  */
+ vfs_context_t
+ vfs_context_create(vfs_context_t ctx)
+@@ -1652,6 +1654,9 @@
+ 		ctx = vfs_context_current();
+ 	}
+ 	*newcontext = *ctx;
++	if (VFS_CONTEXT_THREAD_IS_REFERENCED(newcontext)) {
++		thread_reference(VFS_CONTEXT_GET_THREAD(newcontext));
++	}
+ 	if (IS_VALID_CRED(ctx->vc_ucred)) {
+ 		kauth_cred_ref(ctx->vc_ucred);
+ 	}

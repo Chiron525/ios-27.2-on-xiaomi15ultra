@@ -1,0 +1,14 @@
+# Pinned upstream references for xuanyuan (Xiaomi 15 Ultra / SM8750).
+# Copy local.toml.example to local.toml to point local checkouts cleanly.
+
+[[source]]
+name = "unixnu"
+kind = "framework"
+git = "https://github.com/UniXNU/UniXNU.git"
+commit = "8542980d02b4d2cc5c32ee3542de1760b2562aac"
+
+[[source]]
+name = "sheng"
+kind = "reference-device"
+git = "https://github.com/UniXNU/UniXNU-sheng.git"
+commit = "c8f92b208068eeaa4cd2b0f592671f04ee70076e"

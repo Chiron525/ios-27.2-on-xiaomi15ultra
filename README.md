@@ -1,0 +1,104 @@
+# ios-27.2-on-xiaomi15ultra
+
+在 **Xiaomi 15 Ultra（代号 `xuanyuan`，Snapdragon 8 Elite / SM8750，Adreno 830）** 上基于 [UniXNU](https://github.com/UniXNU/UniXNU) 架构原生引导并运行 **arm64e iOS 27.2（`24B119` / `iPhone19,7`）** 的开源设备支持仓库。
+
+> [English README](README_EN.md) · [最新真机进度报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+
+---
+
+## 版权与合规声明（遵循 UniXNU 开源规范）
+
+本仓库严格遵循 [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CONTRIBUTING.md) 与官方设备仓库规范：
+- **不包含任何专有二进制文件**：不含 Apple IPSW、kernelcache、DMG、SystemOS、TrustCache、Data 种子镜像、ESP 镜像（`.img`），也不含任何高通 / 小米专有固件（`.mbn` / `.bin` / `.fw` / `.tlv`）；所有运行所需专有输入均在 [`proprietary-files.txt`](proprietary-files.txt) 中声明，由用户在本地自行提取并放置于被 `.gitignore` 忽略的 `.cache/firmware/` 目录中。
+- **不包含任何个人隐私数据**：不含 IMEI、IMSI、ICCID、手机号、MAC 地址、Wi-Fi 密码、设备序列号、个人位置坐标或原始崩溃日志。
+- 本仓库代码以 **MIT License** 开源（部分适配文件保留原始上游 SPDX 许可声明）。
+
+---
+
+## 硬件与子系统实测状态总览
+
+以下状态均基于小米 15 Ultra 真机 **1-shot `boot_b` 清洁安装（`--wipe-data`）** 实测验证（基线 **Boot 380**，累计 **Wave 78 Boot 385** 与 **Wave 79 Boot 386** 阶段验证）：
+
+| 子系统 | 硬件 / 协议 | 状态 | 实测关键指标与说明 |
+| --- | --- | :---: | --- |
+| **内核与 ISA 兼容** | SM8750 Oryon + XNU 12377 (`24B119`) | ✅ 已打通 | 8 核 SMP、T8160 PAUTH_LR 页级重写 + CSSC 快速 EL0 模拟；全量内核 `FP_ARITH=0`（42/42） |
+| **存储（UFS + APFS）** | SM8750 UFS 4.0 + SMMU (`DadaUfs`) | ✅ 已打通 | 原生 UFS 只读系统卷 + 持久化 Data 覆盖层、`lun5_phys_wr=0`、含上游 PR #403 Swap-in I/O 提权 |
+| **GPU 与 Metal** | Adreno 830 (`Adreno830` + `AdrenoMetal` / Turnip) | ✅ 已打通 | 硬件加速桌面 / 应用 / 游戏；双 GPU 二进制 `CSSC=0`；PvZ `102.63 FPS`（Boot 385）/ `110.43 FPS`（Boot 384）；Wave 79 共享系统着色器缓存正在 Boot 387 收尾 |
+| **显示与 120Hz 高刷** | MIPI DSI LTPO + 背光 + DRR | ✅ 已打通 | 120Hz 异步送显、29 项动画基准 `102–115 FPS`、硬件背光亮度调节正常、`drr_panel_fail=0` |
+| **触摸与实体按键** | Synaptics S3910 SPI/GPI + PMIC PON | ✅ 已打通 | 多点触控、电源/音量键 HID 事件、锁屏/唤醒正常 |
+| **Wi-Fi 与 AWDL** | Qualcomm WCN7880 / Peach (`Ath12kWifi`) | ✅ 已打通 | 2.4G / 5GHz STA、Safari 联网、AWDL/隔空投送并发 21/21 快照稳定 |
+| **蓝牙** | Qualcomm Ganges UART (`QcaBluetooth`) | ✅ 已打通 | 蓝牙固件加载、扫描与发现正常（与 AWDL 共存） |
+| **蜂窝基带与双卡（DSDS）** | SM8750 MPSS + IPA (`QcomBaseband`) | ✅ 已打通 | 双实体 SIM 卡管理、4G/5G SA 数据通路、语音通话（`lun5_phys_wr=0`） |
+| **双频 / 三频 GNSS 定位** | MPSS `QMI_LOC` (`0x00E0`/`0x00E7` + TLV `0x11`/`0x12`/`0x13`) + `xuanyuan-gnssd` | ✅ 已打通 | **Boot 385/386 真机实测激活 GPS L5 + 北斗 B2a + 伽利略 E5a + QZSS L5**（`sig_mask=0x926d9`，室内 **`sv_vis=80, sv_trk=56, sv_dual_freq=18`**）；`CoreLocation` 室内精度 **`10.6m`**，**Safari `navigator.geolocation` 实测定位成功（`12.165m`，零伪造坐标）** |
+| **音频、麦克风与振动** | ADSP AudioReach + TAS25xx 功放 + 线性马达 | ✅ 已打通 | 双扬声器外放、听筒、麦克风录音、Taptic Engine 触感反馈与安全看门狗 |
+| **手电筒（Torch）** | SPMI PMIC Flash LED | ✅ 已打通 | 接入 iOS 27.2 控制中心 25/50/75/关四档亮度，带安全电流/温控/超时保护 |
+| **传感器** | ADSP SSC + `SensorsBridge` | ✅ 基本打通 | 陀螺仪、加速度计、磁力计（指南针）、气压计、屏幕旋转；真实 ALS 自动亮度与贴耳熄屏持续优化中 |
+| **原生 USB-C（Gen2）** | SM8750 DWC3 (`XuanyuanUsbDwc3`) | ✅ 已打通 | SuperSpeedPlus Gen2（`operatingSSPlus=1, speedEnum=2`）、Apple `usbmuxd`/`lockdownd` 原生识别与 `49/49` 数据校验 |
+| **硬件视频解码** | SM8750 Iris VPU (`QcomIris`) | ✅ 已打通 | 硬件解码管线就绪（VideoToolbox / `videocodecd`） |
+| **CPU 调频与温控** | SM8750 Oryon SCMI FastChannels (`XuanyuanCpuFreq`) + TSENS | 🟡 持续优化 | 支持动态升降频与 `82°C–101°C` 阶梯温控；Wave 79 已放开冷启动锁低频限制，持续优化冷操作流畅度 |
+| **摄像头（CAMSS）** | Qualcomm Titan CAMSS | ⏳ 待适配 | 尚未接入（上游 `QcomCamera` 仅支持 SM8550） |
+
+---
+
+## 仓库目录结构（UniXNU 设备仓库布局）
+
+```text
+ios-27.2-on-xiaomi15ultra/
+├── board.toml                       # UniXNU schema_version=2 板级配置 (xuanyuan / SM8750 / ios-27.2-24B119)
+├── feeds.toml                       # 上游 UniXNU 与组件源定义
+├── porting.toml                     # 官方格式硬件移植与验收记录
+├── proprietary-files.txt            # 本地所需专有固件与 IPSW 清单（严禁入库）
+├── local.toml.example               # 本机覆盖配置示例
+├── configs/
+│   ├── xuanyuan_ipados27_defconfig  # XNU 内核配置
+│   └── unixnu.toml.example          # 启动参数模板（1021/1023 纯 ASCII）
+├── dts/
+│   └── xuanyuan.dts                 # 小米 15 Ultra SM8750 设备树
+├── package/
+│   ├── 24b119-adapters/             # 板级适配驱动（GNSS/基带/IPA/USB-C Gen2/触控/背光/电池/按键/GPU 探针）
+│   ├── audio-adsp/                  # ADSP 音频、TAS25xx 功放、麦克风、马达、手电筒、SSC 传感器
+│   ├── adreno830/                   # Adreno 830 内核驱动、A830Dcvs、XuanyuanCpuFreq
+│   └── storage-ufs/                 # DadaUfs / QcomUfsDma SMMU 存储驱动
+├── patches/
+│   ├── xnu-12377/                   # 设备级 XNU 补丁
+│   ├── os-ios-27.2-24B119/          # iOS 27.2 (24B119) 专属 XNU 补丁（T8160/PAUTH/CSSC/AppSync/GPU 等）
+│   ├── wave79-xnu/                  # Wave 79 新增 XNU 补丁（iOS 共享着色器缓存只读挂载 + 上游 PR #403 Swap-in I/O 提权）
+│   └── adreno-metal/                # Wave 79 AdrenoMetal iOS 共享系统着色器缓存补丁
+├── userland/
+│   ├── gnssd/                       # xuanyuan-gnssd（CoreLocation / QMI_LOC 桥接守护进程）
+│   ├── sensors-bridge/              # SensorsBridge（ADSP SSC -> CoreMotion/指南针/气压计）
+│   └── audio-hal/                   # XuanyuanAudio CoreAudio HAL 源码
+├── scripts/                         # 可复现构建、GPU 插件单编与 ESP 静态验证脚本
+└── docs/
+    ├── PROGRESS_BOOT386.md          # Boot 380 -> 385 -> 386 脱敏实测进度报告
+    └── KNOWN_ISSUES_AND_ROADMAP.md  # 当前已知问题（含 Boot 386 dirs_cleaner 缓存路径修复计划）与路线图
+```
+
+---
+
+## 构建前提与使用说明
+
+1. **同步上游 UniXNU 与参考工具链**：
+   - 上游主仓：[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)
+   - 参考设备与组件：[UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)、[UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi)、[UniXNU/QcaBluetooth](https://github.com/UniXNU/QcaBluetooth)、[UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband)、[UniXNU/QcomIris](https://github.com/UniXNU/QcomIris)
+2. **准备本地专有文件**：按 [`proprietary-files.txt`](proprietary-files.txt) 从你合法持有的 iOS 27.2 (`24B119`) IPSW 与小米 15 Ultra 原厂固件中提取所需文件至本地缓存目录，并先备份原厂 `boot_a.img`。
+3. **验证与构建流程**：
+   ```bash
+   # 参考 UniXNU 标准流程
+   git clone https://github.com/UniXNU/UniXNU
+   cd UniXNU
+   ./unixnu defconfig xuanyuan_ipados27_defconfig -D ../ios-27.2-on-xiaomi15ultra
+   ./unixnu fetch -D ../ios-27.2-on-xiaomi15ultra
+   ./unixnu status --json -D ../ios-27.2-on-xiaomi15ultra
+   ```
+   隔离增量构建与静态门禁校验脚本见 [`scripts/`](scripts/)（`verify_esp.py`、`build_gpu_wave79.py`、`build_a830_wave79_boot386.py`、`build_boot386_wave79_coldperf.sh`）。
+
+---
+
+## 致谢
+
+感谢以下开源项目与社区贡献者的先驱工作：
+- [UniXNU](https://github.com/UniXNU/UniXNU) 及 [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)
+- [GIT-LINCC/nx789j-hakios-ios26](https://github.com/GIT-LINCC/nx789j-hakios-ios26)
+- [iola1999/hackios-redmi-k90-annibale](https://github.com/iola1999/hackios-redmi-k90-annibale)
+- Mesa / Freedreno Turnip、`metal2vulkan` 及开源社区所有开发者

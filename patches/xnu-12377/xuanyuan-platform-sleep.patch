@@ -1,0 +1,56 @@
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -99,6 +99,8 @@
+ #else
+ extern void __attribute__((noreturn)) arm64_prepare_for_sleep(boolean_t deep_sleep);
+ #endif
++/* The SM8750 ArmCpu driver installs this once a wake source is ready. */
++void (*arm64_platform_sleep_hook)(boolean_t boot_cpu);
+ extern void arm64_force_wfi_clock_gate(void);
+ #if defined(APPLETYPHOON)
+ // <rdar://problem/15827409>
+@@ -1111,6 +1113,11 @@
+ #if CONFIG_CPU_COUNTERS
+ 		mt_sleep();
+ #endif /* CONFIG_CPU_COUNTERS */
++		void (*sleep_hook)(boolean_t) = __atomic_load_n(&arm64_platform_sleep_hook, __ATOMIC_ACQUIRE);
++		if (sleep_hook != NULL) {
++			sleep_hook(TRUE);
++			arm_init_cpu(cpu_data_ptr, 0);
++		}
+ 		/* ARM64-specific preparation */
+ #if APPLEVIRTUALPLATFORM
+ 		extern bool test_sleep_in_vm;
+@@ -1153,6 +1160,10 @@
+ 			*(volatile uint32_t *)(cpu_data_ptr->coresight_base[CORESIGHT_ED] + ARM_DEBUG_OFFSET_DBGPRCR) = 0;
+ 		}
+ 
++		void (*sleep_hook)(boolean_t) = __atomic_load_n(&arm64_platform_sleep_hook, __ATOMIC_ACQUIRE);
++		if (sleep_hook != NULL) {
++			sleep_hook(FALSE);
++		}
+ 		/* ARM64-specific preparation */
+ #if APPLEVIRTUALPLATFORM
+ 		arm64_prepare_for_sleep(true, cpu_data_ptr->cpu_number, ml_vtophys(reset_vector_vaddr));
+diff --git a/iokit/Kernel/IOPMrootDomain.cpp b/iokit/Kernel/IOPMrootDomain.cpp
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -565,6 +565,7 @@
+ 
+ static uint32_t         gNoIdleFlag = 0;
+ static uint32_t         gSleepDisabledFlag = 0;
++extern "C" void (*arm64_platform_sleep_hook)(boolean_t boot_cpu);
+ static uint32_t         gSwdPanic = 1;
+ static uint32_t         gSwdSleepTimeout = 0;
+ static uint32_t         gSwdWakeTimeout = 0;
+@@ -7809,7 +7810,8 @@
+ 	// Conditions that prevent idle and demand system sleep.
+ 
+ 	do {
+-		if (gSleepDisabledFlag) {
++		// arm64_prepare_for_sleep only parks a non-Apple CPU without a wake backend.
++		if (gSleepDisabledFlag || __atomic_load_n(&arm64_platform_sleep_hook, __ATOMIC_ACQUIRE) == nullptr) {
+ 			err = kPMConfigPreventSystemSleep;
+ 			break;
+ 		}

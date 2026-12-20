@@ -1,0 +1,88 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -806,15 +806,54 @@
+ }
+ 
+ /* Record two UI service exceptions without changing exception delivery. */
++/* XY_24B119_CRASH_BT */
++void
++xuanyuan_log_user_bt(const char *tag, const char *name, int pid, uint64_t extra)
++{
++	arm_saved_state_t *regs = find_user_regs(current_thread());
++	uint64_t pc = regs ? get_saved_state_pc(regs) : 0;
++	uint64_t lr = regs ? (get_saved_state_lr(regs) & 0x7fffffffffull) : 0;
++	uint64_t fp = regs ? (get_saved_state_fp(regs) & 0x7fffffffffull) : 0;
++	uint64_t bt[6] = {0, 0, 0, 0, 0, 0};
++	for (int i = 0; i < 6 && fp >= 0x100000000ull && (fp & 0x7ull) == 0; i++) {
++		uint64_t rec[2] = {0, 0};
++		if (copyin((user_addr_t)fp, rec, sizeof(rec)) != 0) {
++			break;
++		}
++		bt[i] = rec[1] & 0x7fffffffffull;
++		uint64_t next_fp = rec[0] & 0x7fffffffffull;
++		if (next_fp <= fp || next_fp - fp > 0x100000ull) {
++			break;
++		}
++		fp = next_fp;
++	}
++	kprintf("XGPU %s name=%s pid=%d pc=0x%llx lr=0x%llx ex=0x%llx bt=%llx,%llx,%llx,%llx,%llx,%llx\n",
++	    tag, name, pid, (unsigned long long)pc, (unsigned long long)lr,
++	    (unsigned long long)extra,
++	    (unsigned long long)bt[0], (unsigned long long)bt[1], (unsigned long long)bt[2],
++	    (unsigned long long)bt[3], (unsigned long long)bt[4], (unsigned long long)bt[5]);
++}
++
+ void
+ xuanyuan_log_user_breakpoint(uint64_t pc, uint64_t lr, uint64_t esr)
+ {
++	char service[32] = {0};
++	proc_selfname(service, sizeof(service));
++	int key = (strcmp(service, "chronod") == 0 ||
++	    strcmp(service, "PosterBoard") == 0 ||
++	    strcmp(service, "SpringBoard") == 0 ||
++	    strcmp(service, "backboardd") == 0);
++	if (key) {
++		static uint32_t xy_ubrk_cnt = 0;
++		if (os_atomic_inc_orig(&xy_ubrk_cnt, relaxed) < 16) {
++			xuanyuan_log_user_bt("UBRK", service, proc_selfpid(), esr);
++		}
++		return;
++	}
+ 	unsigned ui_trap = 0;
+ 	if (!PE_parse_boot_argn("xy-ui-trap", &ui_trap, sizeof(ui_trap)) || ui_trap != 1) {
+ 		return;
+ 	}
+-	char service[32] = {0};
+-	proc_selfname(service, sizeof(service));
+ 	if (strcmp(service, "liveactivitiesd") == 0 || strcmp(service, "profiled") == 0) {
+ 		kprintf("XGPU UBRK name=%s pid=%d pc=%llx lr=%llx esr=%llx\n",
+ 		    service, proc_selfpid(), (unsigned long long)pc,
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2111,13 +2111,21 @@
+ 		int xy_key = (strcmp(p->p_name, "chronod") == 0 ||
+ 		    strcmp(p->p_name, "PosterBoard") == 0 ||
+ 		    strcmp(p->p_name, "SpringBoard") == 0 ||
+-		    strcmp(p->p_name, "backboardd") == 0 ||
+-		    strcmp(p->p_name, "suggestd") == 0);
++		    strcmp(p->p_name, "backboardd") == 0);
+ 		if (xy_key || WIFSIGNALED(rv) || xy_ns != 0) {
+ 			static uint32_t xy_die_cnt = 0;
+-			if (xy_key || os_atomic_inc_orig(&xy_die_cnt, relaxed) < 64) {
+-				kprintf("XGPU DIE pid=%d rv=0x%x ns=%u code=0x%llx name=%s\n",
+-				    proc_getpid(p), rv, xy_ns, (unsigned long long)xy_code, p->p_name);
++			if (xy_key || os_atomic_inc_orig(&xy_die_cnt, relaxed) < 32) {
++				const char *xy_desc = exit_reason_get_string_desc(p->p_exit_reason);
++				kprintf("XGPU DIE pid=%d rv=0x%x ns=%u code=0x%llx name=%s desc=%s\n",
++				    proc_getpid(p), rv, xy_ns, (unsigned long long)xy_code, p->p_name,
++				    xy_desc ? xy_desc : "");
++				if (xy_key) {
++					extern void xuanyuan_log_user_bt(const char *, const char *, int, uint64_t);
++					static uint32_t xy_diebt_cnt = 0;
++					if (os_atomic_inc_orig(&xy_diebt_cnt, relaxed) < 16) {
++						xuanyuan_log_user_bt("DIEBT", p->p_name, proc_getpid(p), (uint64_t)rv);
++					}
++				}
+ 			}
+ 		}
+ 	}
