@@ -152,12 +152,24 @@ int apply(XuanyuanTasChip &chip, XuanyuanTasBlock block)
     return xuanyuan_tas_apply(block, &io);
 }
 
-int applySpeakerControls(XuanyuanTasChip &chip, unsigned channel)
+int writeSpeakerDvc(XuanyuanTasChip &chip, bool earpiece, bool voiceMode)
+{
+    // Q2.30 TAS25xx digital volume control (0x010c):
+    // - Earpiece (Receiver): 0.0 dB (0x40000000) with stock voice_profile.
+    // - Speaker media:      -2.0 dB (0x33333333) safe headroom without ADSP SmartPA IV protection.
+    // - Speaker voice call: -9.0 dB (0x16a09e66) prevents +18 dB music_18dB_stereo clipping/noise.
+    static const uint8_t dvcEarpiece[4]     = {0x40, 0x00, 0x00, 0x00};
+    static const uint8_t dvcSpeakerMedia[4] = {0x33, 0x33, 0x33, 0x33};
+    static const uint8_t dvcSpeakerVoice[4] = {0x16, 0xa0, 0x9e, 0x66};
+    const uint8_t *val = earpiece ? dvcEarpiece : (voiceMode ? dvcSpeakerVoice : dvcSpeakerMedia);
+    return xuanyuan_tas_reg_write(&chip, 0x010c, val, 4);
+}
+
+int applySpeakerControls(XuanyuanTasChip &chip, unsigned channel, bool earpiece = false, bool voiceMode = false)
 {
     int rc = xuanyuan_tas_reg_update(&chip, 0x03, 0x40, 0x00);
     if (!rc) rc = xuanyuan_tas_reg_update(&chip, 0x0a, channel == 0 ? 0x0f : 0xf0, channel == 0 ? 0x00 : 0x10);
-    static const uint8_t dvc0db[4] = {0x40, 0x00, 0x00, 0x00};
-    if (!rc) rc = xuanyuan_tas_reg_write(&chip, 0x010c, dvc0db, sizeof(dvc0db));
+    if (!rc) rc = writeSpeakerDvc(chip, earpiece, voiceMode);
     return rc;
 }
 
@@ -264,7 +276,7 @@ struct XuanyuanSpeakerAmp {
             needsPowerDown[i] = true;
             const auto &channel = tuning[i];
             int rc = apply(chips[i], earpiece ? channel.voice_profile.pre_power_up : channel.pre_power_up);
-            if (!rc && (!earpiece || i == 0)) rc = applySpeakerControls(chips[i], i);
+            if (!rc && (!earpiece || i == 0)) rc = applySpeakerControls(chips[i], i, earpiece, speakerVoiceMode);
             if (rc) return rc;
         }
         for (unsigned i = 0; i < XuanyuanTasChannels; ++i) {
@@ -367,7 +379,22 @@ struct XuanyuanSpeakerAmp {
     XuanyuanTasChip chips[XuanyuanTasChannels] = {{&bus, 0x4a, 0, 0, 0}, {&bus, 0x48, 0, 0, 0}};
     XuanyuanTasTuning tuning[XuanyuanTasChannels] = {};
     bool needsPowerDown[XuanyuanTasChannels] = {};
+    int setDvcVoice(bool voiceMode)
+    {
+        if (voiceMode == speakerVoiceMode) return 0;
+        speakerVoiceMode = voiceMode;
+        if (!initialized || !powered || activeRoute != XuanyuanRouteSpeaker) return 0;
+        int firstErr = 0;
+        for (unsigned i = 0; i < XuanyuanTasChannels; ++i) {
+            const int rc = writeSpeakerDvc(chips[i], false, speakerVoiceMode);
+            if (rc && !firstErr) firstErr = rc;
+        }
+        kprintf("XGPU XADSP AMP dvc_voice=%u rc=%d\n", unsigned(speakerVoiceMode), firstErr);
+        return firstErr;
+    }
+
     uint32_t activeRoute = XuanyuanRouteSpeaker;
+    bool speakerVoiceMode = false;
     bool powered = false;
     bool resetOwned = false, initialized = false;
 };
@@ -395,6 +422,11 @@ int xuanyuan_speaker_acquire(XuanyuanSpeakerAmp *&amp, uint32_t route)
 int xuanyuan_speaker_set_route(XuanyuanSpeakerAmp *amp, uint32_t route)
 {
     return amp ? amp->setRoute(route) : ENXIO;
+}
+
+int xuanyuan_speaker_set_dvc_voice(XuanyuanSpeakerAmp *amp, bool voiceMode)
+{
+    return amp ? amp->setDvcVoice(voiceMode) : ENXIO;
 }
 
 uint32_t xuanyuan_speaker_route(const XuanyuanSpeakerAmp *amp)

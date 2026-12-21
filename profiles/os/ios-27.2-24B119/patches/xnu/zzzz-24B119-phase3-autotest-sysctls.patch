@@ -1,13 +1,15 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -10947,3 +10947,161 @@
- }
+@@ -10949,3 +10949,164 @@
  SYSCTL_PROC(_kern, OID_AUTO, unixnu_ipa_read, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED,
      0, 0, sysctl_unixnu_ipa_read, "-", "Read-only offline IPA staging window");
+ #endif /* DEVELOPMENT || DEBUG */
 +
-+extern int xuanyuan_touch_inject_single(uint32_t active, uint32_t x, uint32_t y);
 +extern bool native_legacy_sample_presented(uint32_t *pixels, unsigned scale);
++
++#if DEVELOPMENT || DEBUG
++extern int xuanyuan_touch_inject_single(uint32_t active, uint32_t x, uint32_t y);
 +extern volatile uint32_t xuanyuan_bl_diag[8];
 +extern int xuanyuan_audio_read_diag(uint32_t out[16]);
 +
@@ -49,6 +51,24 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +    0, 0, sysctl_unixnu_bl_read, "-", "Root-only backlight diag readback");
 +
 +static int
++sysctl_unixnu_audio_read SYSCTL_HANDLER_ARGS
++{
++	#pragma unused(oidp, arg1, arg2)
++	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
++		return EPERM;
++	}
++	uint32_t out[16];
++	for (unsigned i = 0; i < 16; ++i) {
++		out[i] = 0;
++	}
++	(void)xuanyuan_audio_read_diag(out);
++	return SYSCTL_OUT(req, out, sizeof(out));
++}
++SYSCTL_PROC(_kern, OID_AUTO, unixnu_audio_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_unixnu_audio_read, "-", "Root-only audio HAL/ADSP diag readback");
++#endif /* DEVELOPMENT || DEBUG */
++
++static int
 +sysctl_unixnu_fb_snap SYSCTL_HANDLER_ARGS
 +{
 +	#pragma unused(oidp, arg1, arg2)
@@ -70,23 +90,6 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +}
 +SYSCTL_PROC(_kern, OID_AUTO, unixnu_fb_snap, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
 +    0, 0, sysctl_unixnu_fb_snap, "-", "Root-only 360x800 presented framebuffer snapshot");
-+
-+static int
-+sysctl_unixnu_audio_read SYSCTL_HANDLER_ARGS
-+{
-+	#pragma unused(oidp, arg1, arg2)
-+	if (kauth_cred_getuid(kauth_cred_get()) != 0) {
-+		return EPERM;
-+	}
-+	uint32_t out[16];
-+	for (unsigned i = 0; i < 16; ++i) {
-+		out[i] = 0;
-+	}
-+	(void)xuanyuan_audio_read_diag(out);
-+	return SYSCTL_OUT(req, out, sizeof(out));
-+}
-+SYSCTL_PROC(_kern, OID_AUTO, unixnu_audio_read, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED,
-+    0, 0, sysctl_unixnu_audio_read, "-", "Root-only audio HAL/ADSP diag readback");
 +
 +extern uint32_t native_legacy_anim_read(void *out, uint32_t max_bytes);
 +static int

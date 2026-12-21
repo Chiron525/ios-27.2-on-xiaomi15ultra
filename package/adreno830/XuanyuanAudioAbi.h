@@ -65,6 +65,7 @@ typedef struct {
     volatile uint64_t ref_written;
     volatile uint32_t haptic_seq, haptic_state;
     volatile uint64_t haptic_written;
+    volatile uint32_t speaker_voice_mode, limiter_clips;
 } XuanyuanAudioControl;
 
 #define XUANYUAN_AUDIO_DIAG_OFFSET 2048u

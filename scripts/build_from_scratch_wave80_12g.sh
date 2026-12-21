@@ -24,8 +24,13 @@
 #   TRUST_CACHE=<path>       Optional static trust cache (--trust-cache)
 #   OWNER_TRUST_CACHE=<path> Optional owner trust cache bundle (--owner-trust-cache)
 #   GPU_ADDON=<path>         Optional NGPUADD2 GPU addon (--gpu-addon)
+#   BOOTAA64_EFI=<path>      Optional standalone EFI/BOOT/BOOTAA64.EFI fallback loader
 #   PREBUILT_KERNEL=<path>   Optional prelinked kernel.macho to skip kernel compilation and
 #                            only run payload + 12 GiB ADT patch + esp.img packing
+#   ATH12K_INCLUDE=<dir>     Optional Ath12kWifi include dir (containing nw_abi.h) so
+#                            build_adreno830_wave80.py also compiles WifiNet/XuanyuanWifiAwdl
+#   ATH12K_ARCHIVE=<path>    Optional libAth12kWifi.a to merge into libAdreno830.late.a
+#   QBT_ARCHIVE=<path>       Optional libQcaBluetooth.a to merge into libAdreno830.late.a
 #   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
 #   UNIQUE_CHIP_ID=<hex64>   Optional 64-bit hex unique-chip-id for ADT /chosen (default: random local seed)
@@ -47,7 +52,11 @@ SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
 TRUST_CACHE="${TRUST_CACHE:-}"
 OWNER_TRUST_CACHE="${OWNER_TRUST_CACHE:-}"
 GPU_ADDON="${GPU_ADDON:-}"
+BOOTAA64_EFI="${BOOTAA64_EFI:-}"
 PREBUILT_KERNEL="${PREBUILT_KERNEL:-}"
+ATH12K_INCLUDE="${ATH12K_INCLUDE:-}"
+ATH12K_ARCHIVE="${ATH12K_ARCHIVE:-}"
+QBT_ARCHIVE="${QBT_ARCHIVE:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
 UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-}"
@@ -111,17 +120,16 @@ cp -f "$BOARD_REPO/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json" "$UNIXN
 cp -f "$BOARD_REPO/package/display/NativeLegacyDisplay.cpp" "$UNIXNU_ROOT/drivers/GopFramebuffer/NativeLegacyDisplay.cpp"
 
 echo "=== [2/8] Configure, fetch & materialize UniXNU unified tree using repo-local soc/sm8750 ==="
+UNIXNU_COMMON_ARGS=(
+    -D "$BOARD_REPO"
+    --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+    --local-module "kit:XnuPrelink=$UNIXNU_ROOT/kits/XnuPrelink"
+)
 (
     cd "$UNIXNU_ROOT"
-    ./unixnu defconfig xuanyuan_ipados27_defconfig \
-        -D "$BOARD_REPO" \
-        --local-module "sm8750=$BOARD_REPO/soc/sm8750"
-    ./unixnu fetch \
-        -D "$BOARD_REPO" \
-        --local-module "sm8750=$BOARD_REPO/soc/sm8750"
-    ./unixnu tree \
-        -D "$BOARD_REPO" \
-        --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+    ./unixnu defconfig xuanyuan_ipados27_defconfig "${UNIXNU_COMMON_ARGS[@]}"
+    ./unixnu fetch "${UNIXNU_COMMON_ARGS[@]}"
+    ./unixnu tree "${UNIXNU_COMMON_ARGS[@]}"
 )
 
 WORK_DIR="${UNIXNU_WORK:-$UNIXNU_ROOT/out/xuanyuan/ios-27.2-24B119/xuanyuan_ipados27}"
@@ -181,8 +189,7 @@ if [[ -n "$PREBUILT_KERNEL" ]]; then
     (
         cd "$UNIXNU_ROOT"
         ./unixnu build payload \
-            -D "$BOARD_REPO" \
-            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            "${UNIXNU_COMMON_ARGS[@]}" \
             --kernel "$PREBUILT_KERNEL" \
             "${PAYLOAD_ARGS[@]}"
     )
@@ -191,9 +198,7 @@ else
     (
         cd "$UNIXNU_ROOT"
         UNIXNU_BOOTSTRAP_ONLY=1 \
-        ./unixnu build kernel \
-            -D "$BOARD_REPO" \
-            --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+        ./unixnu build kernel "${UNIXNU_COMMON_ARGS[@]}"
     )
 
     echo "=== [5/8] Build Wave 80 libXuanyuanStorage.a, libQcomBaseband.a & optional libAdreno830.late.a ==="
@@ -231,12 +236,25 @@ else
     if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
         echo "=== [5b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
         GPU_OUT="$OUT_DIR/adreno830-runtime"
+        GPU_EXTRA_ARGS=()
+        if [[ -z "$ATH12K_INCLUDE" ]]; then
+            for cand in "$UNIXNU_ROOT/drivers/Ath12kWifi/include" "$TREE/drivers/Ath12kWifi/include"; do
+                if [[ -f "$cand/nw_abi.h" ]]; then
+                    ATH12K_INCLUDE="$cand"
+                    break
+                fi
+            done
+        fi
+        [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" ]] && GPU_EXTRA_ARGS+=(--ath12k-include "$ATH12K_INCLUDE")
+        [[ -n "$ATH12K_ARCHIVE" && -f "$ATH12K_ARCHIVE" ]] && GPU_EXTRA_ARGS+=(--ath12k-archive "$ATH12K_ARCHIVE")
+        [[ -n "$QBT_ARCHIVE" && -f "$QBT_ARCHIVE" ]] && GPU_EXTRA_ARGS+=(--qbt-archive "$QBT_ARCHIVE")
         python3 -B "$BOARD_REPO/package/adreno830/build_adreno830_wave80.py" \
             --tree "$TREE" \
             --unixnu "$UNIXNU_ROOT" \
             --gpu-firmware-dir "$GPU_FW_DIR" \
             --storage-archive "$STORAGE_OUT/libXuanyuanStorage.a" \
             --qbb-archive "$BB_OUT/libQcomBaseband.a" \
+            "${GPU_EXTRA_ARGS[@]}" \
             --out "$GPU_OUT"
         [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
     fi
@@ -249,12 +267,10 @@ else
         # replaces the defconfig placeholder path with the freshly built libXuanyuanStorage.a.
         XY_STORAGE_ARCHIVE="$STORAGE_OUT/libXuanyuanStorage.a" \
         ./unixnu build kernel \
-            -D "$BOARD_REPO" \
-            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            "${UNIXNU_COMMON_ARGS[@]}" \
             --data-ramdisk "$SCRATCH_DATA_IMG"
         ./unixnu build payload \
-            -D "$BOARD_REPO" \
-            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            "${UNIXNU_COMMON_ARGS[@]}" \
             "${PAYLOAD_ARGS[@]}"
     )
     FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
@@ -328,6 +344,14 @@ else
     die "Missing built payload image $PAYLOAD_IMG (or set PAYLOAD_SRC=/path/to/payload-dir)"
 fi
 [[ ! -f "$STAGE_DIR/scratch-data.img" && -f "$SCRATCH_DATA_IMG" ]] && cp -f "$SCRATCH_DATA_IMG" "$STAGE_DIR/scratch-data.img"
+
+# Optional standalone UEFI fallback loader from a local build.
+if [[ -n "$BOOTAA64_EFI" ]]; then
+    [[ -s "$BOOTAA64_EFI" ]] || die "BOOTAA64_EFI does not exist or is empty: $BOOTAA64_EFI"
+    cp -f "$BOOTAA64_EFI" "$STAGE_DIR/BOOTAA64.EFI"
+elif [[ ! -s "$STAGE_DIR/BOOTAA64.EFI" ]]; then
+    echo "NOTE: standalone EFI/BOOT/BOOTAA64.EFI absent; firmware must supply UniXNU."
+fi
 
 # Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs)
 cp -f "$STAGE_DIR/kernel.macho.adt" "$STAGE_DIR/kernel.macho.adt.boot146.orig"

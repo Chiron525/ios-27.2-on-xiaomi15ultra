@@ -114,7 +114,8 @@ void formatAudioDiag(char *line, size_t size)
         "dma_rc=%u vrm=0x%x/0x%x/0x%x hal_err=%u/0x%x/%d mic_down=0x%x mic_gpr=0x%x/0x%x "
         "obj_mask=0x%x dev_starts=%u/%u/%u/%u va_pt=0x%x/0x%x"
         " route=%u/%u/%u/%u ref=%u/%u/%u/%u/%llu/%u/%u"
-        " out_late=%u gaps=%u ovl=%u ahead=%d..%d iof=%u",
+        " out_late=%u gaps=%u ovl=%u ahead=%d..%d iof=%u"
+        " voice_spk=%u clips=%u",
         diag->loads, probe->start_calls, diag->writes, diag->mix_peak, control->state,
         (unsigned long long)control->out_frames,
         (unsigned long long)__atomic_load_n(&control->in_written, __ATOMIC_ACQUIRE),
@@ -151,7 +152,9 @@ void formatAudioDiag(char *line, size_t size)
         __atomic_load_n(&diag->overlaps, __ATOMIC_RELAXED),
         __atomic_load_n(&diag->ahead_min, __ATOMIC_RELAXED),
         __atomic_load_n(&diag->ahead_max, __ATOMIC_RELAXED),
-        __atomic_load_n(&diag->io_frames, __ATOMIC_RELAXED));
+        __atomic_load_n(&diag->io_frames, __ATOMIC_RELAXED),
+        __atomic_load_n(&control->speaker_voice_mode, __ATOMIC_RELAXED),
+        __atomic_load_n(&control->limiter_clips, __ATOMIC_RELAXED));
 }
 } // namespace
 
@@ -244,6 +247,17 @@ extern "C" int xuanyuan_audio_set_route(uint32_t route)
 uint32_t xuanyuan_audio_output_target_route()
 {
     return output.ctl ? __atomic_load_n(&output.ctl->target_route, __ATOMIC_ACQUIRE) : XuanyuanAudioRouteSpeaker;
+}
+
+bool xuanyuan_audio_input_running()
+{
+    return output.ctl && (__atomic_load_n(&output.ctl->state, __ATOMIC_ACQUIRE) & XuanyuanAudioInputRunning) != 0;
+}
+
+void xuanyuan_audio_output_note_voice_mode(bool active)
+{
+    if (output.ctl)
+        __atomic_store_n(&output.ctl->speaker_voice_mode, active ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
 void xuanyuan_audio_output_note_route_switch(uint32_t route, int rc)

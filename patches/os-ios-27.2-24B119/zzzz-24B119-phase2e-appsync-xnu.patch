@@ -74,11 +74,12 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  	native_owner_data_stage = 2;
  	error = mount(p, &request, &result);
  	if (error) goto done;
-@@ -10859,3 +10911,39 @@
+@@ -10859,3 +10911,41 @@
      CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
      0, 0, sysctl_is_mte_enabled, "I", "Return whether MTE is enabled");
  #endif /* HAS_MTE && (DEBUG || DEVELOPMENT) */
 +
++#if DEVELOPMENT || DEBUG
 +extern int xuanyuan_ipa_window_read(uint64_t relative, uint32_t blocks, void *destination);
 +static int
 +sysctl_unixnu_ipa_read SYSCTL_HANDLER_ARGS
@@ -114,3 +115,4 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +}
 +SYSCTL_PROC(_kern, OID_AUTO, unixnu_ipa_read, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED,
 +    0, 0, sysctl_unixnu_ipa_read, "-", "Read-only offline IPA staging window");
++#endif /* DEVELOPMENT || DEBUG */

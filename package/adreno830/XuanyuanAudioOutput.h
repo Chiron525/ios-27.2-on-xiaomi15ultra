@@ -6,6 +6,8 @@
 int xuanyuan_audio_output_publish();
 uint32_t xuanyuan_audio_output_generation();
 uint32_t xuanyuan_audio_output_target_route();
+bool xuanyuan_audio_input_running();
+void xuanyuan_audio_output_note_voice_mode(bool active);
 void xuanyuan_audio_output_note_route_switch(uint32_t route, int rc);
 void xuanyuan_audio_ref_reset();
 void xuanyuan_audio_ref_push(const int16_t *samples, uint32_t frames, bool nonzero, uint32_t generation);
