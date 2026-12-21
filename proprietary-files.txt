@@ -28,12 +28,14 @@ policies/ios-27.2-24B119/SystemOS/manifest.header.bin | Generated locally by mak
 # Locally generated ESP output image (NEVER commit; contains Apple prelinked kernelcache & trustcache)
 out/esp.img | Generated locally by scripts/build_from_scratch_wave80_12g.sh | 128 MiB FAT32 UniXNU ESP (prohibited from Git per UniXNU CONTRIBUTING.md)
 
-# Qualcomm SM8750 Adreno 830 GPU firmware & Android FDT (pinned in package/adreno830/gpu-inputs/android-inputs.json)
+# Qualcomm SM8750 Adreno 830 GPU firmware (pinned in package/adreno830/gpu-inputs/android-inputs.json)
 firmware/qcom/sm8750/gen80000_gmu.bin | Xiaomi 15 Ultra /vendor/firmware/gen80000_gmu.bin | Adreno 830 GMU firmware (88,896 B)
 firmware/qcom/sm8750/gen80000_sqe.fw | Xiaomi 15 Ultra /vendor/firmware/gen80000_sqe.fw | Adreno 830 CP SQE microcode (111,476 B)
 firmware/qcom/sm8750/gen80000_aqe.fw | Xiaomi 15 Ultra /vendor/firmware/gen80000_aqe.fw | Adreno 830 AQE microcode (25,044 B)
 firmware/qcom/sm8750/gen80000_zap.mbn | Xiaomi 15 Ultra /odm/firmware/gen80000_zap.mbn | Adreno 830 ZAP shader (12,088 B)
-firmware/qcom/sm8750/runtime.dtb | Xiaomi 15 Ultra /sys/firmware/fdt | Stock Android runtime FDT for prepare-xuanyuan-gpu-inputs.py (1,004,306 B)
+# NOTE: Live Android /sys/firmware/fdt (runtime.dtb) is OPTIONAL and no longer required to build
+# libAdreno830.late.a — extracted SM8750/Xuanyuan MMIO/IRQ/OPP hardware metadata is committed in
+# package/adreno830/gpu-inputs/{xuanyuan-gpu-dt-metadata.json,XuanyuanGpuInputs.h}.
 
 # Qualcomm SM8750 ADSP / Audio / Sensors firmware
 firmware/qcom/sm8750/adsp.mdt | Xiaomi 15 Ultra stock firmware | ADSP subsystem + SSC sensors + AudioReach

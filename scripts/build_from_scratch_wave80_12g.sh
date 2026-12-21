@@ -22,6 +22,8 @@
 #   SCRATCH_DATA_IMG=<path>  Optional local scratch-data.img (24B119 volatile APFS seed)
 #   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
+#   GPU_FW_DIR=<dir>         Optional dir with user-extracted gen80000_{gmu.bin,sqe.fw,aqe.fw,zap.mbn}
+#                            to also build full libAdreno830.late.a (zero runtime.dtb required!)
 #   IPSW_DMGS=<dir>          Optional 24B119 IPSW DMG dir to also build userland baseband runtime
 #                            (requires IOS_CLANG / IOS_LD64 / IOS_SDK / RCODESIGN / APFS_FUSE / IPSW_TOOL)
 set -euo pipefail
@@ -36,6 +38,7 @@ DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
+GPU_FW_DIR="${GPU_FW_DIR:-}"
 IPSW_DMGS="${IPSW_DMGS:-}"
 
 OS_UUID="0A1F8F3F-D848-49EA-9F0B-FA37655CF95E"
@@ -180,6 +183,19 @@ else
         --out "$BB_OUT"
 fi
 [[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
+
+if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
+    echo "=== [6b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
+    GPU_OUT="$OUT_DIR/adreno830-runtime"
+    python3 -B "$BOARD_REPO/package/adreno830/build_adreno830_wave80.py" \
+        --tree "$TREE" \
+        --unixnu "$UNIXNU_ROOT" \
+        --gpu-firmware-dir "$GPU_FW_DIR" \
+        --storage-archive "$STORAGE_OUT/libXuanyuanStorage.a" \
+        --qbb-archive "$BB_OUT/libQcomBaseband.a" \
+        --out "$GPU_OUT"
+    [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
+fi
 
 echo "=== [7/8] Verify FP_ARITH=0 on Wave 80 kernel/storage/baseband objects & patch ADT to 12 GiB ==="
 XNU_OBJ="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
