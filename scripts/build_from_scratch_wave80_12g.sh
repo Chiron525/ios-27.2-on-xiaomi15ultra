@@ -19,7 +19,13 @@
 #   SYSTEMOS_RAW_IMG=<path>  Raw APFS SystemOS window image (used if trusted-key.bin is not yet generated)
 #   UEFI_DEVICE=<path>       Optional EDK2/Mu xuanyuan UEFI tree to rebuild 16 GiB Drivers/DarwinBoot.efi
 #   DARWINBOOT_EFI=<path>    Optional prebuilt local 16 GiB Drivers/DarwinBoot.efi
-#   SCRATCH_DATA_IMG=<path>  Optional local scratch-data.img (24B119 volatile APFS seed)
+#   SCRATCH_DATA_IMG=<path>  Required packed 24B119 Data seed for CONFIG_XNU_OWNER_DATA_MOUNT
+#                            (passed as --data-ramdisk to unixnu build kernel & payload)
+#   TRUST_CACHE=<path>       Optional static trust cache (--trust-cache)
+#   OWNER_TRUST_CACHE=<path> Optional owner trust cache bundle (--owner-trust-cache)
+#   GPU_ADDON=<path>         Optional NGPUADD2 GPU addon (--gpu-addon)
+#   PREBUILT_KERNEL=<path>   Optional prelinked kernel.macho to skip kernel compilation and
+#                            only run payload + 12 GiB ADT patch + esp.img packing
 #   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
 #   UNIQUE_CHIP_ID=<hex64>   Optional 64-bit hex unique-chip-id for ADT /chosen (default: random local seed)
@@ -38,6 +44,10 @@ POLICY_DIR="${POLICY_DIR:-$OUT_DIR/policies/ios-27.2-24B119}"
 UEFI_DEVICE="${UEFI_DEVICE:-}"
 DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
+TRUST_CACHE="${TRUST_CACHE:-}"
+OWNER_TRUST_CACHE="${OWNER_TRUST_CACHE:-}"
+GPU_ADDON="${GPU_ADDON:-}"
+PREBUILT_KERNEL="${PREBUILT_KERNEL:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
 UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-}"
@@ -73,6 +83,7 @@ need_cmd llvm-objdump
 need_cmd mformat
 need_cmd mmd
 need_cmd mcopy
+need_cmd mdir
 
 mkdir -p -- "$OUT_DIR"
 
@@ -99,7 +110,7 @@ cp -f "$BOARD_REPO/scripts/data/ioaccelerator-base-abi-24B119.json" "$UNIXNU_ROO
 cp -f "$BOARD_REPO/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json" "$UNIXNU_ROOT/kits/XnuPrelink/fixtures/"
 cp -f "$BOARD_REPO/package/display/NativeLegacyDisplay.cpp" "$UNIXNU_ROOT/drivers/GopFramebuffer/NativeLegacyDisplay.cpp"
 
-echo "=== [2/8] Configure & fetch UniXNU unified tree using repo-local soc/sm8750 ==="
+echo "=== [2/8] Configure, fetch & materialize UniXNU unified tree using repo-local soc/sm8750 ==="
 (
     cd "$UNIXNU_ROOT"
     ./unixnu defconfig xuanyuan_ipados27_defconfig \
@@ -108,9 +119,13 @@ echo "=== [2/8] Configure & fetch UniXNU unified tree using repo-local soc/sm875
     ./unixnu fetch \
         -D "$BOARD_REPO" \
         --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+    ./unixnu tree \
+        -D "$BOARD_REPO" \
+        --local-module "sm8750=$BOARD_REPO/soc/sm8750"
 )
 
-TREE="${UNIXNU_TREE:-$UNIXNU_ROOT/out/xuanyuan/ios-27.2-24B119/xuanyuan_ipados27/tree}"
+WORK_DIR="${UNIXNU_WORK:-$UNIXNU_ROOT/out/xuanyuan/ios-27.2-24B119/xuanyuan_ipados27}"
+TREE="${UNIXNU_TREE:-$WORK_DIR/tree}"
 [[ -d "$TREE" ]] || die "Unified UniXNU build tree not found at $TREE (override with UNIXNU_TREE=...)"
 
 echo "=== [3/8] Verify or generate device-private VROOTKEY anchor (trusted-key.bin) ==="
@@ -143,80 +158,120 @@ EOF
     fi
 fi
 
-echo "=== [4/8] Build XNU 12377 + fileset-reference (resolves 70 prelink targets + 4 Image4 stubs) & payload ==="
-(
-    cd "$UNIXNU_ROOT"
-    # Ensure the RELEASE symbol-bearing comparison kernel exists for two-pass MH_FILESET prelink
-    # (board.toml also registers build-fileset-release-reference.py in [kernel] archives).
-    ./unixnu build payload \
-        -D "$BOARD_REPO" \
-        --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
-        --unique-chip-id "$UNIQUE_CHIP_ID"
+if [[ -z "$SCRATCH_DATA_IMG" || ! -f "$SCRATCH_DATA_IMG" ]]; then
+    die "CONFIG_XNU_OWNER_DATA_MOUNT=y requires SCRATCH_DATA_IMG=/path/to/scratch-data.img (packed 24B119 APFS Data seed)"
+fi
+
+PAYLOAD_ARGS=(
+    --unique-chip-id "$UNIQUE_CHIP_ID"
+    --data-ramdisk "$SCRATCH_DATA_IMG"
 )
-FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
-if [[ ! -f "$FILESET_REF" && -f "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" ]]; then
-    python3 "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" --tree "$TREE" --lto
-fi
-[[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
+[[ -n "$TRUST_CACHE" ]] && PAYLOAD_ARGS+=(--trust-cache "$TRUST_CACHE")
+[[ -n "$OWNER_TRUST_CACHE" ]] && PAYLOAD_ARGS+=(--owner-trust-cache "$OWNER_TRUST_CACHE")
+[[ -n "$GPU_ADDON" ]] && PAYLOAD_ARGS+=(--gpu-addon "$GPU_ADDON")
 
-echo "=== [5/8] Build self-contained Wave 80 libXuanyuanStorage.a (1536 SystemOS / 384 OS cache) ==="
 STORAGE_OUT="$OUT_DIR/storage-runtime"
-BH547_TRANSLATED_DMA=1 \
-BH547_UFS_LARGE_IO=1 \
-BH547_UFS_QUEUED_IO=1 \
-BH547_UFS_DIRECT_IO=1 \
-BH547_UFS_REINITIALIZE=1 \
-BH547_UFS_ROTATE_FRAGMENTS=1 \
-BH547_UFS_GROUP_FRAGMENTS=1 \
-XY_POLICY_DIR="$POLICY_DIR" \
-python3 -B "$BOARD_REPO/package/storage-ufs/build-storage-archive.py" \
-    --tree "$TREE" \
-    --core "$UNIXNU_ROOT" \
-    --policy-dir "$POLICY_DIR" \
-    --out "$STORAGE_OUT"
-
-[[ -s "$STORAGE_OUT/libXuanyuanStorage.a" ]] || die "Failed to build $STORAGE_OUT/libXuanyuanStorage.a"
-
-echo "=== [6/8] Build open-source QcomBaseband archive (libQcomBaseband.a) from package/qcom-baseband ==="
 BB_OUT="$OUT_DIR/baseband-runtime"
-if [[ -n "$IPSW_DMGS" && -d "$IPSW_DMGS" && -n "${IOS_SDK:-}" ]]; then
-    python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
-        --tree "$TREE" \
-        --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
-        --dmgs "$IPSW_DMGS" \
-        --out "$BB_OUT"
-else
-    python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
-        --tree "$TREE" \
-        --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
-        --kernel-only \
-        --out "$BB_OUT"
-fi
-[[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
 
-if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
-    echo "=== [6b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
-    GPU_OUT="$OUT_DIR/adreno830-runtime"
-    python3 -B "$BOARD_REPO/package/adreno830/build_adreno830_wave80.py" \
+if [[ -n "$PREBUILT_KERNEL" ]]; then
+    [[ -f "$PREBUILT_KERNEL" ]] || die "PREBUILT_KERNEL not found: $PREBUILT_KERNEL"
+    echo "=== [4/8] Skipping XNU bootstrap (using PREBUILT_KERNEL=$PREBUILT_KERNEL) ==="
+    echo "=== [5/8] Skipping storage/baseband/GPU archive build (using PREBUILT_KERNEL) ==="
+    echo "=== [6/8] Build UniXNU payload volume using PREBUILT_KERNEL ==="
+    (
+        cd "$UNIXNU_ROOT"
+        ./unixnu build payload \
+            -D "$BOARD_REPO" \
+            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            --kernel "$PREBUILT_KERNEL" \
+            "${PAYLOAD_ARGS[@]}"
+    )
+else
+    echo "=== [4/8] Run XNU bootstrap pass (compile records & Kernel.framework headers) ==="
+    (
+        cd "$UNIXNU_ROOT"
+        UNIXNU_BOOTSTRAP_ONLY=1 \
+        ./unixnu build kernel \
+            -D "$BOARD_REPO" \
+            --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+    )
+
+    echo "=== [5/8] Build Wave 80 libXuanyuanStorage.a, libQcomBaseband.a & optional libAdreno830.late.a ==="
+    BH547_TRANSLATED_DMA=1 \
+    BH547_UFS_LARGE_IO=1 \
+    BH547_UFS_QUEUED_IO=1 \
+    BH547_UFS_DIRECT_IO=1 \
+    BH547_UFS_REINITIALIZE=1 \
+    BH547_UFS_ROTATE_FRAGMENTS=1 \
+    BH547_UFS_GROUP_FRAGMENTS=1 \
+    XY_POLICY_DIR="$POLICY_DIR" \
+    python3 -B "$BOARD_REPO/package/storage-ufs/build-storage-archive.py" \
         --tree "$TREE" \
-        --unixnu "$UNIXNU_ROOT" \
-        --gpu-firmware-dir "$GPU_FW_DIR" \
-        --storage-archive "$STORAGE_OUT/libXuanyuanStorage.a" \
-        --qbb-archive "$BB_OUT/libQcomBaseband.a" \
-        --out "$GPU_OUT"
-    [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
+        --core "$UNIXNU_ROOT" \
+        --policy-dir "$POLICY_DIR" \
+        --out "$STORAGE_OUT"
+
+    [[ -s "$STORAGE_OUT/libXuanyuanStorage.a" ]] || die "Failed to build $STORAGE_OUT/libXuanyuanStorage.a"
+
+    if [[ -n "$IPSW_DMGS" && -d "$IPSW_DMGS" && -n "${IOS_SDK:-}" ]]; then
+        python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
+            --tree "$TREE" \
+            --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
+            --dmgs "$IPSW_DMGS" \
+            --out "$BB_OUT"
+    else
+        python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
+            --tree "$TREE" \
+            --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
+            --kernel-only \
+            --out "$BB_OUT"
+    fi
+    [[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
+
+    if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
+        echo "=== [5b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
+        GPU_OUT="$OUT_DIR/adreno830-runtime"
+        python3 -B "$BOARD_REPO/package/adreno830/build_adreno830_wave80.py" \
+            --tree "$TREE" \
+            --unixnu "$UNIXNU_ROOT" \
+            --gpu-firmware-dir "$GPU_FW_DIR" \
+            --storage-archive "$STORAGE_OUT/libXuanyuanStorage.a" \
+            --qbb-archive "$BB_OUT/libQcomBaseband.a" \
+            --out "$GPU_OUT"
+        [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
+    fi
+
+    echo "=== [6/8] Build & prelink XNU 12377 kernel (fileset-reference + Wave 80 storage) & build payload ==="
+    (
+        cd "$UNIXNU_ROOT"
+        # Pass --data-ramdisk to `build kernel` first so runtime.bind_seed() binds
+        # CONFIG_XNU_OWNER_DATA_VOLUME_UUID to SCRATCH_DATA_IMG, and XY_STORAGE_ARCHIVE
+        # replaces the defconfig placeholder path with the freshly built libXuanyuanStorage.a.
+        XY_STORAGE_ARCHIVE="$STORAGE_OUT/libXuanyuanStorage.a" \
+        ./unixnu build kernel \
+            -D "$BOARD_REPO" \
+            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            --data-ramdisk "$SCRATCH_DATA_IMG"
+        ./unixnu build payload \
+            -D "$BOARD_REPO" \
+            --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+            "${PAYLOAD_ARGS[@]}"
+    )
+    FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+    [[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
 fi
 
 echo "=== [7/8] Verify FP_ARITH=0 on Wave 80 kernel/storage/baseband objects & patch ADT to 12 GiB ==="
-XNU_OBJ="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
-BOOTSTRAP_OBJ="$XNU_OBJ/osfmk/DEVELOPMENT"
-grep -Fxq '#define BOOTSTRAP_TABLE_BYTES 163840' "$BOOTSTRAP_OBJ/assym.s" || \
-    die "Generated assym.s does not reserve 163840 bootstrap table bytes (check Wave 80 XNU patches)"
+if [[ -z "$PREBUILT_KERNEL" ]]; then
+    XNU_OBJ="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
+    BOOTSTRAP_OBJ="$XNU_OBJ/osfmk/DEVELOPMENT"
+    grep -Fxq '#define BOOTSTRAP_TABLE_BYTES 163840' "$BOOTSTRAP_OBJ/assym.s" || \
+        die "Generated assym.s does not reserve 163840 bootstrap table bytes (check Wave 80 XNU patches)"
 
-python3 -B - \
-    "$BOOTSTRAP_OBJ/"{start.o,arm_vm_init.o,pmap.o,zalloc.o,vm_kern.o,vm_compressor.o} \
-    "$STORAGE_OUT/libXuanyuanStorage.a" \
-    "$BB_OUT/libQcomBaseband.a" <<'PY_FP'
+    python3 -B - \
+        "$BOOTSTRAP_OBJ/"{start.o,arm_vm_init.o,pmap.o,zalloc.o,vm_kern.o,vm_compressor.o} \
+        "$STORAGE_OUT/libXuanyuanStorage.a" \
+        "$BB_OUT/libQcomBaseband.a" <<'PY_FP'
 from pathlib import Path
 import re
 import subprocess
@@ -242,19 +297,37 @@ for path in map(Path, sys.argv[1:]):
         raise SystemExit(f"ERROR: {path} FP_ARITH={len(fp)}: {', '.join(fp[:8])}")
     print(f"PASS {path.name}: FP_ARITH=0")
 PY_FP
+fi
 
 STAGE_DIR="$OUT_DIR/stage"
+rm -rf -- "$STAGE_DIR"
 mkdir -p -- "$STAGE_DIR/Drivers"
 
-PAYLOAD_SRC="${PAYLOAD_SRC:-$TREE/build/payload}"
-for artifact in kernel.macho kernel.macho.adt kernel.macho.trustcache; do
-    [[ -f "$PAYLOAD_SRC/$artifact" ]] || \
-        die "Missing built payload artifact $PAYLOAD_SRC/$artifact (override PAYLOAD_SRC if UniXNU wrote payloads elsewhere)"
-    cp -f "$PAYLOAD_SRC/$artifact" "$STAGE_DIR/$artifact"
-done
-[[ -f "$PAYLOAD_SRC/kernel.macho.gpuaddon" ]] && cp -f "$PAYLOAD_SRC/kernel.macho.gpuaddon" "$STAGE_DIR/kernel.macho.gpuaddon"
-[[ -f "$PAYLOAD_SRC/BOOTAA64.EFI" ]] && cp -f "$PAYLOAD_SRC/BOOTAA64.EFI" "$STAGE_DIR/BOOTAA64.EFI"
-[[ -n "$SCRATCH_DATA_IMG" && -f "$SCRATCH_DATA_IMG" ]] && cp -f "$SCRATCH_DATA_IMG" "$STAGE_DIR/scratch-data.img"
+PAYLOAD_IMG="${PAYLOAD_IMG:-$WORK_DIR/payload/payload.img}"
+if [[ -n "${PAYLOAD_SRC:-}" && -d "${PAYLOAD_SRC:-}" ]]; then
+    for artifact in kernel.macho kernel.macho.adt; do
+        [[ -f "$PAYLOAD_SRC/$artifact" ]] || die "Missing payload artifact $PAYLOAD_SRC/$artifact"
+        cp -f "$PAYLOAD_SRC/$artifact" "$STAGE_DIR/$artifact"
+    done
+    for opt in kernel.macho.trustcache kernel.macho.gpuaddon kernel.macho.vroot BOOTAA64.EFI scratch-data.img; do
+        [[ -f "$PAYLOAD_SRC/$opt" ]] && cp -f "$PAYLOAD_SRC/$opt" "$STAGE_DIR/$opt"
+    done
+elif [[ -f "$PAYLOAD_IMG" ]]; then
+    # unixnu build payload writes a reproducible FAT volume at $WORK_DIR/payload/payload.img
+    # and removes its temporary stage directory; extract built payloads cleanly via mtools.
+    for artifact in kernel.macho kernel.macho.adt; do
+        mcopy -n -i "$PAYLOAD_IMG" "::/EFI/UniXNU/Payloads/$artifact" "$STAGE_DIR/$artifact" || \
+            die "Missing $artifact inside $PAYLOAD_IMG"
+    done
+    for opt in kernel.macho.trustcache kernel.macho.gpuaddon kernel.macho.vroot scratch-data.img; do
+        if mdir -b -i "$PAYLOAD_IMG" "::/EFI/UniXNU/Payloads/$opt" >/dev/null 2>&1; then
+            mcopy -n -i "$PAYLOAD_IMG" "::/EFI/UniXNU/Payloads/$opt" "$STAGE_DIR/$opt"
+        fi
+    done
+else
+    die "Missing built payload image $PAYLOAD_IMG (or set PAYLOAD_SRC=/path/to/payload-dir)"
+fi
+[[ ! -f "$STAGE_DIR/scratch-data.img" && -f "$SCRATCH_DATA_IMG" ]] && cp -f "$SCRATCH_DATA_IMG" "$STAGE_DIR/scratch-data.img"
 
 # Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs)
 cp -f "$STAGE_DIR/kernel.macho.adt" "$STAGE_DIR/kernel.macho.adt.boot146.orig"
@@ -301,7 +374,7 @@ mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/EFI/UniXNU ::/EFI/UniXNU/Payloads ::/EFI/Uni
 
 [[ -f "$STAGE_DIR/BOOTAA64.EFI" ]] && mcopy -i "$ESP" "$STAGE_DIR/BOOTAA64.EFI" ::/EFI/BOOT/BOOTAA64.EFI
 mcopy -i "$ESP" "$STAGE_DIR/unixnu.toml" ::/EFI/UniXNU/unixnu.toml
-for f in kernel.macho kernel.macho.adt kernel.macho.trustcache kernel.macho.gpuaddon scratch-data.img; do
+for f in kernel.macho kernel.macho.adt kernel.macho.trustcache kernel.macho.gpuaddon kernel.macho.vroot scratch-data.img; do
     if [[ -f "$STAGE_DIR/$f" ]]; then
         mcopy -i "$ESP" "$STAGE_DIR/$f" "::/EFI/UniXNU/Payloads/$f"
     fi
