@@ -22,6 +22,8 @@
 #   SCRATCH_DATA_IMG=<path>  Optional local scratch-data.img (24B119 volatile APFS seed)
 #   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
+#   IPSW_DMGS=<dir>          Optional 24B119 IPSW DMG dir to also build userland baseband runtime
+#                            (requires IOS_CLANG / IOS_LD64 / IOS_SDK / RCODESIGN / APFS_FUSE / IPSW_TOOL)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,6 +36,7 @@ DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
+IPSW_DMGS="${IPSW_DMGS:-}"
 
 OS_UUID="0A1F8F3F-D848-49EA-9F0B-FA37655CF95E"
 SYSTEMOS_UUID="2355BF5E-12D4-4AAF-8324-F90F97E0E1D4"
@@ -128,15 +131,22 @@ EOF
     fi
 fi
 
-echo "=== [4/7] Build XNU 12377 (62 patches incl. Wave 80 16 GiB bootstrap + 12 GiB KVA) & unified payload ==="
+echo "=== [4/8] Build XNU 12377 + fileset-reference (resolves 70 prelink targets + 4 Image4 stubs) & payload ==="
 (
     cd "$UNIXNU_ROOT"
+    # Ensure the RELEASE symbol-bearing comparison kernel exists for two-pass MH_FILESET prelink
+    # (board.toml also registers build-fileset-release-reference.py in [kernel] archives).
     ./unixnu build payload \
         -D "$BOARD_REPO" \
         --local-module "sm8750=$BOARD_REPO/soc/sm8750"
 )
+FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+if [[ ! -f "$FILESET_REF" && -f "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" ]]; then
+    python3 "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" --tree "$TREE" --lto
+fi
+[[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
 
-echo "=== [5/7] Build self-contained Wave 80 libXuanyuanStorage.a (1536 SystemOS / 384 OS cache) ==="
+echo "=== [5/8] Build self-contained Wave 80 libXuanyuanStorage.a (1536 SystemOS / 384 OS cache) ==="
 STORAGE_OUT="$OUT_DIR/storage-runtime"
 BH547_TRANSLATED_DMA=1 \
 BH547_UFS_LARGE_IO=1 \
@@ -154,7 +164,24 @@ python3 -B "$BOARD_REPO/package/storage-ufs/build-storage-archive.py" \
 
 [[ -s "$STORAGE_OUT/libXuanyuanStorage.a" ]] || die "Failed to build $STORAGE_OUT/libXuanyuanStorage.a"
 
-echo "=== [6/7] Verify FP_ARITH=0 on Wave 80 kernel/storage objects & patch ADT to 12 GiB (0x300000000) ==="
+echo "=== [6/8] Build open-source QcomBaseband archive (libQcomBaseband.a) from package/qcom-baseband ==="
+BB_OUT="$OUT_DIR/baseband-runtime"
+if [[ -n "$IPSW_DMGS" && -d "$IPSW_DMGS" && -n "${IOS_SDK:-}" ]]; then
+    python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
+        --tree "$TREE" \
+        --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
+        --dmgs "$IPSW_DMGS" \
+        --out "$BB_OUT"
+else
+    python3 -B "$BOARD_REPO/package/xuanyuan-baseband/build_baseband_wave77.py" \
+        --tree "$TREE" \
+        --qcom-baseband "$BOARD_REPO/package/qcom-baseband" \
+        --kernel-only \
+        --out "$BB_OUT"
+fi
+[[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
+
+echo "=== [7/8] Verify FP_ARITH=0 on Wave 80 kernel/storage/baseband objects & patch ADT to 12 GiB ==="
 XNU_OBJ="$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
 BOOTSTRAP_OBJ="$XNU_OBJ/osfmk/DEVELOPMENT"
 grep -Fxq '#define BOOTSTRAP_TABLE_BYTES 163840' "$BOOTSTRAP_OBJ/assym.s" || \
@@ -162,7 +189,8 @@ grep -Fxq '#define BOOTSTRAP_TABLE_BYTES 163840' "$BOOTSTRAP_OBJ/assym.s" || \
 
 python3 -B - \
     "$BOOTSTRAP_OBJ/"{start.o,arm_vm_init.o,pmap.o,zalloc.o,vm_kern.o,vm_compressor.o} \
-    "$STORAGE_OUT/libXuanyuanStorage.a" <<'PY_FP'
+    "$STORAGE_OUT/libXuanyuanStorage.a" \
+    "$BB_OUT/libQcomBaseband.a" <<'PY_FP'
 from pathlib import Path
 import re
 import subprocess
@@ -238,7 +266,7 @@ dst.write_text(text, encoding="ascii", newline="\n")
 print(f"PASS unixnu.toml args length = {len(args_str)}/1023 ASCII")
 PY_TOML
 
-echo "=== [7/7] Pack fresh 128 MiB FAT32 esp.img (zero prior esp.img required) ==="
+echo "=== [8/8] Pack fresh 128 MiB FAT32 esp.img (zero prior esp.img required) ==="
 ESP="$OUT_DIR/esp.img"
 rm -f "$ESP"
 truncate -s 134217728 "$ESP"

@@ -67,6 +67,14 @@ ios-27.2-on-xiaomi15ultra/
 │   ├── adreno830/                   # Adreno 830 内核驱动（含 NativeAdrenoPublish 准入保护、2 GiB NativeAdrenoMemory、A830Dcvs、XuanyuanCpuFreq、gpu-inputs 生成器）
 │   ├── display/                     # Wave 80 120Hz 软件打断动画显示驱动（NativeLegacyDisplay.cpp）
 │   └── storage-ufs/                 # 完全自包含的 Wave 80 UFS 存储驱动（DadaUfs.cpp、XuanyuanStorageStart.cpp、SourceRootBinding.cpp、smmu-4k/ArmSmmu4K*.c、build-storage-archive.py）
+├── package/                         # 自包含开源驱动源码包
+│   ├── 24b119-adapters/             # 24B119 XNU 内核适配层（显示/背光/触控/按钮/基带/存储/USB-C）
+│   ├── qcom-baseband/               # 开源 QcomBaseband 内核驱动与 IPA v5.5 桥接源码（BSD-2-Clause，上游 Trogdor-ipadOS）
+│   ├── xuanyuan-baseband/           # 开源基带用户态桥接源码与无硬编码构建脚本（build_baseband_wave77.py）
+│   ├── storage-ufs/                 # 自包含 Wave 80 UFS 存储归档源码与 build-storage-archive.py
+│   ├── adreno830/                   # Adreno 830 GPU / 24B119 共享着色器与 gpu-inputs
+│   ├── audio-adsp/                  # ADSP / Audio 适配源码
+│   └── display/                     # NativeLegacyDisplay（120Hz DRR 保活）
 ├── patches/
 │   ├── unixnu-upstream/             # 基于 UniXNU 8542980d 的宿主机脚本与预链接叠加补丁（unixnu-24b119-host-overlay.patch）
 │   ├── xnu-12377/                   # 设备级 XNU 补丁（series）
@@ -107,6 +115,8 @@ ios-27.2-on-xiaomi15ultra/
    > **关于 `esp.img` 与 `trusted-key.bin` 的合规说明**：
    > - 根据上游 [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CONTRIBUTING.md)（`Private blobs` 条款），**严禁向 Git 仓库提交任何 `esp.img`**（内含 Apple 预链接 `kernelcache`、`StaticTrustCache` 与 `DeviceTree`）。
    > - 同样根据 UniXNU VerifiedRoot 规范，`trusted-key.bin`（395 字节 `VROOTKEY` 设备主锚点）和 `manifest.header.bin` 属于**设备私有签名锚点**，绝不入库；仓库仅保留公开的 `scripts/policies/ios-27.2-24B119/{OS,SystemOS}/verification.json` 元数据，每位构建者在本地通过上游 `scripts/make-root-policies.py` 对自己合法提取的 `OS`/`SystemOS` 镜像签发生成。
+   > - 关于 **24B119 内核扩展预链接符号映射（`--fileset-reference`）**：`board.toml` 的 `[kernel] archives` 已注册 `build-fileset-release-reference.py --tree . --lto`，`[kernel.prelink] extra_args` 同时启用 `--fileset-reference` 与 `--allow-missing`；`emit_prelink.py` 会在本地实时解析全部 70 个参考符号目标（仅保留 `com.apple.security.Image4` 的 4 个预期基线 panic stub），**无需也不应上传 2.6 MB 的 `kernel-base.map.json` 构建产物**。
+   > - 关于 **基带驱动扩展**：仓库已完整开源内核态 `package/qcom-baseband/`（BSD-2-Clause，保留 `LICENSE` 与 `UPSTREAM.json`）及用户态桥接源码 `package/xuanyuan-baseband/`（`xuanyuan_baseband_wave77.c`、`xuanyuan_baseband_24B119_cxx.cpp` 与参数化 `build_baseband_wave77.py`）；编译产物 `libQcomBaseband.a`、`libXuanyuanBaseband.dylib` 以及基于本地 IPSW 现场修补的 `CommCenter`/`abm-helper` 不入库，由构建者本地编译生成。
    > - 仓库内 `scripts/build_boot388..394*` 为开发期本地增量对比回归脚本（会校验前序本地 `esp.img` 的 SHA-256）；**第三方从零复现请直接使用 `scripts/build_from_scratch_wave80_12g.sh`**（详情见 [`scripts/README.md`](scripts/README.md)）。
 
    ```bash

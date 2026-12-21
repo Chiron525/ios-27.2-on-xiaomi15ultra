@@ -20,10 +20,11 @@ archives = [
   "component:ArmDTPlatform",
   "component:ArmCpu",
   "build-libpthread-kernel.py",
+  "build-fileset-release-reference.py --tree . --lto",
 ]
 
 [kernel.prelink]
-extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"]
+extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf", "--allow-missing"]
 
 [device_tree]
 source = "device:dts/xuanyuan.dts"
