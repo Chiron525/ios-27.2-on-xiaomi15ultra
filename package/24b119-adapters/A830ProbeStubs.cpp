@@ -18,3 +18,7 @@ extern "C" IOReturn armcpu_spi_enable(uint32_t) { return kIOReturnUnsupported; }
 // The publish shell calls this when the task that used the GOP hand-off went away; the
 // 24A446 GOP presenter does not track hand-off connections yet, so a no-op is correct.
 extern "C" void native_gop_handoff_closed(task_t) {}
+
+// Weak fallback for AWDL/BT coexistence when QcaBluetooth is not linked into the kernel.
+// Overridden automatically by XuanyuanBluetooth.inc when Bluetooth is enabled.
+extern "C" __attribute__((weak)) void xuanyuan_bt_set_awdl_coex(int) {}

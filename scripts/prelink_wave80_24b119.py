@@ -96,6 +96,27 @@ NETWORK_OVERRIDES_24B119 = {
     0xFFFFFE000B3C87A8: "__ZN15OSMetaClassBaseD2Ev",
 }
 
+# Verified 24B119 compiler-independent fallback mappings when RELEASE reference-order /
+# reference-data heuristics differ under alternative Linux clang builds (e.g. clang-24).
+FALLBACK_FUNCTIONS_24B119 = {
+    0xFFFFFE000B164728: "_vnode_is_rsr",
+    0xFFFFFE000B2EC20C: "_OSCompareAndSwap",
+    0xFFFFFE000B2EC224: "_OSCompareAndSwap64",
+    0xFFFFFE000B2EC23C: "_OSCompareAndSwapPtr",
+    0xFFFFFE000B2EC274: "_OSAddAtomic",
+    0xFFFFFE000B2EC280: "_OSAddAtomic64",
+    0xFFFFFE000B2EC28C: "_OSIncrementAtomic",
+    0xFFFFFE000B2EC29C: "_OSDecrementAtomic",
+    0xFFFFFE000B2EC2AC: "_OSBitAndAtomic",
+    0xFFFFFE000B2EC2BC: "_OSBitOrAtomic",
+}
+
+FALLBACK_DATA_24B119 = {
+    0xFFFFFE000B836588: "_gIOPublishNotification",
+    0xFFFFFE000B836590: "_gIOFirstPublishNotification",
+    0xFFFFFE000B836598: "_gIOFirstMatchNotification",
+}
+
 BASELINE_IMAGE4_STUBS = {
     0xFFFFFE000B1BAEE8,
     0xFFFFFE000B1BAF60,
@@ -227,6 +248,29 @@ def main():
             pairing["functions"][key] = {
                 "native": hex(nat_addr), "name": sym_name, "addend": 0, "how": "24b119-usb-device",
             }
+    fallback_added = 0
+    for orig_addr, sym_name in FALLBACK_FUNCTIONS_24B119.items():
+        key = hex(orig_addr)
+        if key not in pairing["functions"] and sym_name in k_syms:
+            nat_addr = k_syms[sym_name]
+            section = kernel_img.section(nat_addr)
+            if section and section["segment"] == "__TEXT_EXEC":
+                pairing["functions"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "addend": 0, "how": "24b119-fallback-fn",
+                }
+                fallback_added += 1
+    for orig_addr, sym_name in FALLBACK_DATA_24B119.items():
+        key = hex(orig_addr)
+        if key not in pairing["data"] and sym_name in k_syms:
+            nat_addr = k_syms[sym_name]
+            section = kernel_img.section(nat_addr)
+            if section and section["segment"] != "__TEXT_EXEC":
+                pairing["data"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "how": "24b119-fallback-data",
+                }
+                fallback_added += 1
+    if fallback_added:
+        print(f"Applied {fallback_added} verified 24B119 compiler-independent fallback mappings", flush=True)
     final_map.write_text(json.dumps(pairing, indent=2) + "\n", encoding="utf-8")
 
     pass2_cmd = [

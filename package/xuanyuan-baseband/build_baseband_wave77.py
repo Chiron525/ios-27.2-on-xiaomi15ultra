@@ -182,6 +182,37 @@ def build_kernel(work: Path, component: Path, compile_record: Path) -> dict:
     kind, _, _ = macho_commands(obj.read_bytes())
     if kind != 1:
         raise ValueError('Kernel bridge has unexpected Mach-O file type')
+    # Export __GLOBAL__sub_I_coachz_baseband.cpp as a global symbol and rename
+    # __DATA,__mod_init_func -> __mod_init_funx so XuanyuanModem.cpp invokes it
+    # exactly once after the prelinked kext metaclasses are ready.
+    obj_data = bytearray(obj.read_bytes())
+    _, _, _, _, ncmds, _, _, _ = struct.unpack_from('<8I', obj_data, 0)
+    pos = 32
+    exported_init = False
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', obj_data, pos)
+        if cmd == 0x19:
+            nsects = struct.unpack_from('<I', obj_data, pos + 64)[0]
+            for k in range(nsects):
+                so = pos + 72 + k * 80
+                sect = obj_data[so:so + 16].split(b'\x00', 1)[0]
+                seg = obj_data[so + 16:so + 32].split(b'\x00', 1)[0]
+                if seg == b'__DATA' and sect == b'__mod_init_func':
+                    obj_data[so:so + 16] = b'__mod_init_funx'.ljust(16, b'\x00')
+        elif cmd == 0x2:
+            symoff, nsyms, stroff, _ = struct.unpack_from('<IIII', obj_data, pos + 8)
+            for k in range(nsyms):
+                no = symoff + k * 16
+                strx, ntype, _, _, _ = struct.unpack_from('<IBBHQ', obj_data, no)
+                end_str = obj_data.index(b'\x00', stroff + strx)
+                name = bytes(obj_data[stroff + strx:end_str]).decode('latin1', 'replace')
+                if name.startswith('__GLOBAL__sub_I_'):
+                    obj_data[no + 4] = ntype | 0x01
+                    exported_init = True
+        pos += cmdsize
+    obj.write_bytes(bytes(obj_data))
+    if not exported_init:
+        raise ValueError('Kernel bridge is missing __GLOBAL__sub_I_coachz_baseband.cpp')
     archive = work / 'libQcomBaseband.a'
     subprocess.run(['llvm-ar', 'rcsD', str(archive), str(obj)], check=True)
     if subprocess.check_output(['llvm-ar', 't', str(archive)], text=True).splitlines() != [obj.name]:

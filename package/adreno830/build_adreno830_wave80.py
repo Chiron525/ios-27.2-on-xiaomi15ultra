@@ -212,14 +212,20 @@ def main():
 
     # 3. Compile C++ driver units
     host_only = {"NativeAdrenoClient.cpp", "NativeAdrenoBoard.cpp"}
-    wifi_only = {"WifiNet.cpp", "XuanyuanWifiAwdl.cpp"}
     has_wifi_headers = bool(args.ath12k_include and (args.ath12k_include / "nw_abi.h").is_file())
+    has_wifi_archive = bool(args.ath12k_archive and args.ath12k_archive.is_file())
+    wifi_ready = has_wifi_headers and has_wifi_archive
+    if has_wifi_headers and not has_wifi_archive:
+        print("  NOTE: --ath12k-include provided without --ath12k-archive; skipping WifiNet.cpp / XuanyuanWifiAwdl.cpp", flush=True)
     driver_objs, kit_objs, failures, late_objs = [], [], [], []
     for source in sorted(HERE.glob("*.cpp")):
         if source.name in host_only:
             continue
-        if source.name in wifi_only and not has_wifi_headers:
-            print(f"  skip {source.name} (no --ath12k-include with nw_abi.h)", flush=True)
+        if source.name == "WifiNet.cpp" and not wifi_ready:
+            print("  skip WifiNet.cpp (requires paired --ath12k-include and --ath12k-archive)", flush=True)
+            continue
+        if source.name == "XuanyuanWifiAwdl.cpp" and not (wifi_ready and args.enable_awdl):
+            print("  skip XuanyuanWifiAwdl.cpp (requires --ath12k-include + --ath12k-archive + --enable-awdl)", flush=True)
             continue
         obj = out / (source.stem + ".o")
         r = build_cxx(source, obj, recipe, includes, args.enable_awdl)

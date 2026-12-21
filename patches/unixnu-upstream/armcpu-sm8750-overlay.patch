@@ -1,11 +1,31 @@
 diff --git a/ArmCpu.cpp b/ArmCpu.cpp
-index 372a2a4..e93cbd5 100644
+index 372a2a4..f4b8781 100644
 --- a/ArmCpu.cpp
 +++ b/ArmCpu.cpp
-@@ -213,6 +213,29 @@ static void spiIpiConfigure (uintptr_t dist, uint32_t core, uint64_t aff)
+@@ -103,12 +103,14 @@ static uint64_t gCounterHz = 0;           // CNTFRQ_EL0
+ // as the core takes to leave idle. The rows of armcpu_stats_row measure that time (timer late, in idle).
+ static uint32_t gIdleLatencyNs = 0;
+ // Platform sleep (see the functions above ArmCpu::enableCPUTimeBase).
++// xuanyuan installs its platform-suspend hook after checking PSCI and the timer.
+ static bool gSleepEnabled = false;                         // platform-sleep=1
+ static bool gSleepHvc = false;                             // the PSCI conduit, from /psci
+ static uint32_t gSleepWakeAfterS = 0;                      // platform-sleep-wake-after=<seconds>; 0 none
+ static const struct armcpu_sleep_board *volatile gSleepBoard = nullptr;
+ static const uint32_t kVirtualTimerPpi = 27;
+ static bool psciConduit (bool *hvc);
++static int64_t psciCall (bool hvc, uint64_t function, uint64_t a, uint64_t b, uint64_t c);
+ static void armcpuPlatformSleep (boolean_t bootCpu);
+ 
+ class ArmCpu : public IOCPU {
+@@ -213,6 +215,34 @@ static void spiIpiConfigure (uintptr_t dist, uint32_t core, uint64_t aff)
    __asm__ volatile ("dsb sy" ::: "memory");
  }
  
++extern "C" volatile uint32_t xy_psci_ret_enable;
++extern "C" volatile uint32_t xy_psci_deep_enable;
++extern "C" volatile uint64_t xy_psci_ret_hits[8];
++extern "C" volatile uint32_t xy_psci_ret_errs;
++
 +static bool waitClear (uintptr_t base, unsigned offset, uint32_t mask);
 +
 +// The startup threads share GICD IGROUPR/ICFGR words. Program every selected
@@ -32,7 +52,7 @@ index 372a2a4..e93cbd5 100644
  static void spiIpiSend (uintptr_t dist, uint32_t core)
  {
    const uint32_t id = kIpiSpiBase + core;
-@@ -494,7 +517,7 @@ bool ArmCpu::wakeRedistributor (bool local)
+@@ -494,7 +524,7 @@ bool ArmCpu::wakeRedistributor (bool local)
    write32 (sgi, 0xd00, 0);
    write32 (sgi, 0x280, 0xffffffff);
    for (unsigned offset = 0x400; offset < 0x420; offset += 4) {
@@ -41,7 +61,49 @@ index 372a2a4..e93cbd5 100644
    }
    if (!local) { write32 (sgi, 0x100, kSgiPpiEnable); }
    __asm__ volatile ("dsb sy" ::: "memory");
-@@ -754,14 +777,13 @@ void ArmCpu::initCPU (bool boot)
+@@ -590,17 +620,6 @@ bool ArmCpu::start (IOService *provider)
+     __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (bootMpidr));
+     armcpu_boot_mpidr = static_cast<uint32_t> (bootMpidr);
+     if ((!skipGic && !prepareGic ()) || !IOCPU::start (provider)) { return false; }
+-    // Platform sleep: the hook goes in only with the switch on and a PSCI conduit to turn cores off; otherwise ml_arm_sleep keeps its
+-    // own path and the system keeps its sleep-disabled default.
+-    unsigned sleep = 0;
+-    PE_parse_boot_argn ("platform-sleep", &sleep, sizeof (sleep));
+-    unsigned wakeAfter = 0;
+-    PE_parse_boot_argn ("platform-sleep-wake-after", &wakeAfter, sizeof (wakeAfter));
+-    gSleepWakeAfterS = wakeAfter;
+-    if (sleep == 1 && &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
+-      gSleepEnabled = true;
+-      arm64_platform_sleep_hook = &armcpuPlatformSleep;
+-    }
+   }
+   cpuName = OSSymbol::withCStringNoCopy ("ARM architectural boot CPU");
+   if (cpuName == nullptr) { return false; }
+@@ -639,6 +658,23 @@ bool ArmCpu::start (IOService *provider)
+   if (status != KERN_SUCCESS) { panic ("ArmCpu: CPU %u registration failed: %d", logicalId, status); }
+   armcpu_registered = 1;
+   if (!bootInitialized) { initCPU (true); }
++  // The timer is the only configured xuanyuan wake source so far.
++  unsigned platformSleep = 0;
++  unsigned wakeAfter = 0;
++  PE_parse_boot_argn ("platform-sleep", &platformSleep, sizeof (platformSleep));
++  PE_parse_boot_argn ("platform-sleep-wake-after", &wakeAfter, sizeof (wakeAfter));
++  if (platformSleep == 1 && wakeAfter != 0 && gCounterHz != 0 &&
++      &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
++    constexpr uint64_t psciFeatures = 0x8400000a;
++    constexpr uint64_t psciCpuOff = 0x84000002;
++    constexpr uint64_t psciCpuOn64 = 0xc4000003;
++    if (static_cast<int32_t> (psciCall (gSleepHvc, psciFeatures, psciCpuOff, 0, 0)) >= 0 &&
++        static_cast<int32_t> (psciCall (gSleepHvc, psciFeatures, psciCpuOn64, 0, 0)) >= 0) {
++      gSleepWakeAfterS = wakeAfter;
++      __atomic_store_n (&gSleepEnabled, true, __ATOMIC_RELEASE);
++      __atomic_store_n (&arm64_platform_sleep_hook, &armcpuPlatformSleep, __ATOMIC_RELEASE);
++    }
++  }
+   registerService ();
+   __atomic_store_n (&gBootRegistered, 1U, __ATOMIC_RELEASE);
+   drainPending ();
+@@ -754,14 +790,13 @@ void ArmCpu::initCPU (bool boot)
      if (!gRemoteGic && !wakeRedistributor (true)) { armcpu_smp_fail[logicalId] = 2; parkCore (); }
      armcpu_smp_step[logicalId] = 6;
      enableGic ();
@@ -57,7 +119,7 @@ index 372a2a4..e93cbd5 100644
      // XNU clears SIGPdisabled for a core the first time that core takes an IPI, and cpu_signal() silently skips a core until then; Apple's
      // CPU driver provokes it with a self-IPI from initCPU (osfmk/kern/machine.c, processor_up).
      // Back from platform sleep the self-IPI is sent whatever armcpu-self-ipi says: processor_cpu_reinit waits for it.
-@@ -773,7 +795,7 @@ void ArmCpu::initCPU (bool boot)
+@@ -773,7 +808,7 @@ void ArmCpu::initCPU (bool boot)
      // configuration; sleepBootWait put its enables back before returning.
      if (!skipGic) {
        enableGic ();
@@ -66,7 +128,7 @@ index 372a2a4..e93cbd5 100644
        enableCPUTimeBase (true);
      }
      setCPUState (kIOCPUStateRunning);
-@@ -790,7 +812,7 @@ void ArmCpu::initCPU (bool boot)
+@@ -790,7 +825,7 @@ void ArmCpu::initCPU (bool boot)
      return;
    }
    enableGic ();
@@ -75,7 +137,7 @@ index 372a2a4..e93cbd5 100644
    enableCPUTimeBase (true);
    setCPUState (kIOCPUStateRunning);
    bootInitialized = true;
-@@ -894,7 +916,7 @@ void ArmCpu::signalCPU (IOCPU *target)
+@@ -894,7 +929,7 @@ void ArmCpu::signalCPU (IOCPU *target)
    uint64_t aff = peer->signalTarget ();
    uint64_t sgi = ((aff & 0xff00000000ULL) << 16) | ((aff & 0xff0000) << 16) |
                   ((aff & 0xff00) << 8) | (1ULL << (aff & 0xff));
@@ -84,3 +146,135 @@ index 372a2a4..e93cbd5 100644
    // The kernel's cpu_signal path calls this on the sending core with interrupts masked, so that core's statistics need no lock and
    // nothing runs between the two counter reads. The start-up IPI a core sends itself from initCPU is counted but neither stamped
    // nor timed: the core takes it only when it first unmasks interrupts, which is not a cross-core delay, and on the boot core
+@@ -1043,7 +1078,7 @@ extern "C" void armcpu_ipi_selftest (uint64_t aff)
+ // wake sources, then returns, and the patch resumes it through arm_init_cpu's wake path.
+ extern "C" int armcpu_sleep_register (const struct armcpu_sleep_board *board)
+ {
+-  if (!gSleepEnabled) { return KERN_NOT_SUPPORTED; }
++  if (!__atomic_load_n (&gSleepEnabled, __ATOMIC_ACQUIRE)) { return KERN_NOT_SUPPORTED; }
+   __atomic_store_n (&gSleepBoard, board, __ATOMIC_RELEASE);
+   return 0;
+ }
+@@ -1214,7 +1249,7 @@ void ArmCpu::quiesceCPU (void)
+   armcpu_quiesce_calls=armcpu_quiesce_calls+1;
+   // System sleep: XNU's cpu_sleep (no USE_APPLEARMSMP on this kernel) only calls this, and a return is a "zombie processor" panic.
+   // ml_arm_sleep takes the core to the platform hook above; the boot core comes back through arm_init_cpu, never here.
+-  if (gSleepEnabled && ml_is_quiescing ()) {
++  if (__atomic_load_n (&gSleepEnabled, __ATOMIC_ACQUIRE) && ml_is_quiescing ()) {
+     enableCPUTimeBase (false);
+     ml_arm_sleep ();
+   }
+@@ -1251,8 +1286,9 @@ kern_return_t ArmCpu::startCPU (vm_offset_t, vm_offset_t)
+   bool hvc = false;
+   if (!psciConduit (&hvc)) { armcpu_smp_psci_rc[logicalId] = -1001; return KERN_NOT_SUPPORTED; }
+   armcpu_smp_conduit = hvc ? 2 : 1;
++  static volatile int32_t xy_psci_osi_rc = -1;
+   static volatile uint32_t asked = 0;
+-  if (gStats && __atomic_exchange_n (&asked, 1U, __ATOMIC_ACQ_REL) == 0) {
++  if (__atomic_exchange_n (&asked, 1U, __ATOMIC_ACQ_REL) == 0) {
+     // What the firmware offers for idle. These calls change no state: PSCI_VERSION, then from PSCI 1.0 on PSCI_FEATURES of the SMC64
+     // CPU_SUSPEND and of PSCI_SET_SUSPEND_MODE.
+     // PSCI_VERSION is a 32-bit call: its answer is the low half of x0, and a negative one is an error.
+@@ -1263,6 +1299,9 @@ kern_return_t ArmCpu::startCPU (vm_offset_t, vm_offset_t)
+       armcpu_psci[2] = static_cast<int32_t> (psciCall (hvc, 0x8400000aULL, 0xc4000001ULL, 0, 0));
+       armcpu_psci[3] = static_cast<int32_t> (psciCall (hvc, 0x8400000aULL, 0x8400000fULL, 0, 0));
+       armcpu_psci[0] = 2;
++      if (!hvc && (armcpu_psci[2] & 1) && armcpu_psci[3] >= 0) {
++        xy_psci_osi_rc = static_cast<int32_t> (psciCall (hvc, 0x8400000fULL, 1ULL, 0, 0));
++      }
+     }
+   }
+   // PSCI 0.2 CPU_ON (SMC64 function id); the entry point is the kernel's physical reset vector page, whose reset
+@@ -1274,6 +1313,21 @@ kern_return_t ArmCpu::startCPU (vm_offset_t, vm_offset_t)
+   armcpu_smp_step[logicalId] = 4;
+   int64_t result = psciCall (hvc, 0xc4000003ULL, affinity & 0xff00ffffffULL, entry, 0);
+   armcpu_smp_psci_rc[logicalId] = static_cast<int32_t> (result);
++  if (logicalId == 7 && result == 0 && !hvc && armcpu_psci[0] == 2 && armcpu_psci[2] >= 0) {
++    __atomic_store_n (&xy_psci_ret_enable, 1U, __ATOMIC_RELEASE);
++    if (xy_psci_osi_rc == 0) {
++      __atomic_store_n (&xy_psci_deep_enable, 1U, __ATOMIC_RELEASE);
++    }
++  }
++  if (logicalId == 7) {
++    printf ("XGPU PSCI INIT ver=0x%x susp=0x%x mode=0x%x hvc=%u st=%d enable=%u osi_rc=%d de=%u\n",
++      static_cast<unsigned> (armcpu_psci[1]), static_cast<unsigned> (armcpu_psci[2]),
++      static_cast<unsigned> (armcpu_psci[3]), static_cast<unsigned> (hvc),
++      static_cast<int> (armcpu_psci[0]),
++      static_cast<unsigned> (__atomic_load_n (&xy_psci_ret_enable, __ATOMIC_RELAXED)),
++      static_cast<int> (xy_psci_osi_rc),
++      static_cast<unsigned> (__atomic_load_n (&xy_psci_deep_enable, __ATOMIC_RELAXED)));
++  }
+   return result == 0 ? KERN_SUCCESS : KERN_FAILURE;
+ }
+ 
+@@ -1371,6 +1425,70 @@ extern "C" uint64_t armcpu_spi_count (uint32_t intid)
+   return 0;
+ }
+ 
++// One-shot IRQ containment and software delivery qualification. These helpers
++// touch one already registered INTID only; no implicit unmask/reconfiguration.
++static bool armcpu_spi_owned(uint32_t intid)
++{
++  const uint32_t used=__atomic_load_n(&gSpiUsed,__ATOMIC_ACQUIRE);
++  for(uint32_t slot=0;slot<used;slot++)if(gSpi[slot].id==intid)return true;
++  return false;
++}
++extern "C" IOReturn armcpu_spi_mask_owned(uint32_t intid)
++{
++  if(!gDist || !armcpu_spi_owned(intid))return kIOReturnNotFound;
++  write32(gDist,0x180+(intid/32)*4,1u<<(intid%32));
++  __asm__ volatile("dsb sy":::"memory");return kIOReturnSuccess;
++}
++extern "C" IOReturn armcpu_spi_pend_owned(uint32_t intid)
++{
++  if(!gDist || !armcpu_spi_owned(intid))return kIOReturnNotFound;
++  __asm__ volatile("dsb sy":::"memory");
++  write32(gDist,0x200+(intid/32)*4,1u<<(intid%32));
++  __asm__ volatile("dsb sy":::"memory");return kIOReturnSuccess;
++}
++
++extern "C" IOReturn armcpu_spi_unmask_owned(uint32_t intid)
++{
++  if(!gDist || !armcpu_spi_owned(intid))return kIOReturnNotFound;
++  __asm__ volatile("dsb sy":::"memory");
++  write32(gDist,0x100+(intid/32)*4,1u<<(intid%32));
++  __asm__ volatile("dsb sy":::"memory");return kIOReturnSuccess;
++}
++
++// Explicit cleanup of a software-pended delivery test, never an implicit
++// peripheral acknowledgement. A level source must independently be quiescent.
++extern "C" IOReturn armcpu_spi_clear_pending_owned(uint32_t intid)
++{
++  if(!gDist || !armcpu_spi_owned(intid))return kIOReturnNotFound;
++  write32(gDist,0x280+(intid/32)*4,1u<<(intid%32));
++  __asm__ volatile("dsb sy":::"memory");return kIOReturnSuccess;
++}
++extern "C" IOReturn armcpu_spi_state_owned(uint32_t intid,uint32_t *state)
++{
++  if(!gDist || !state || !armcpu_spi_owned(intid))return kIOReturnNotFound;
++  uint32_t word=(intid/32)*4,bit=1u<<(intid%32);
++  __asm__ volatile("dsb sy":::"memory");
++  *state=!!(read32(gDist,0x100+word)&bit) | (!!(read32(gDist,0x200+word)&bit)<<1) | (!!(read32(gDist,0x300+word)&bit)<<2);
++  __asm__ volatile("dsb sy":::"memory");return kIOReturnSuccess;
++}
++
++// Snapshot one unclaimed distributor line before a serialized diagnostic attach.
++extern "C" IOReturn armcpu_spi_unclaimed_state(uint32_t intid, uint32_t *state)
++{
++    if (!gDist || !armcpu_gic_ready || !state) return kIOReturnNotReady;
++    unsigned interrupts = ((read32(gDist, 4) & 31) + 1) * 32;
++    if (intid < 32 || intid >= 1020 || intid >= interrupts) return kIOReturnBadArgument;
++    if (armcpu_spi_owned(intid)) return kIOReturnExclusiveAccess;
++    uint32_t word = (intid / 32) * 4;
++    uint32_t bit = 1u << (intid % 32);
++    __asm__ volatile("dsb sy" ::: "memory");
++    *state = !!(read32(gDist, 0x100 + word) & bit) |
++        (!!(read32(gDist, 0x200 + word) & bit) << 1) |
++        (!!(read32(gDist, 0x300 + word) & bit) << 2);
++    __asm__ volatile("dsb sy" ::: "memory");
++    return kIOReturnSuccess;
++}
++
+ // One text row of the statistics for a board log. Row 0, always there: the IPI totals, whether the scheduler got
+ // ml_cpu_init_completed, the idle latency the cores are registered with, and the firmware's PSCI answers. With diag=1 one more row
+ // per registered core follows, each list in the order of the ranges of ArmCpuCoreStats:

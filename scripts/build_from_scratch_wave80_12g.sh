@@ -258,7 +258,7 @@ else
         echo "=== [5b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
         GPU_OUT="$OUT_DIR/adreno830-runtime"
         GPU_EXTRA_ARGS=()
-        if [[ -z "$ATH12K_INCLUDE" ]]; then
+        if [[ -z "$ATH12K_INCLUDE" && -n "$ATH12K_ARCHIVE" && -f "$ATH12K_ARCHIVE" ]]; then
             for cand in "$UNIXNU_ROOT/drivers/Ath12kWifi/include" "$TREE/drivers/Ath12kWifi/include"; do
                 if [[ -f "$cand/nw_abi.h" ]]; then
                     ATH12K_INCLUDE="$cand"
@@ -266,8 +266,12 @@ else
                 fi
             done
         fi
-        [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" ]] && GPU_EXTRA_ARGS+=(--ath12k-include "$ATH12K_INCLUDE")
-        [[ -n "$ATH12K_ARCHIVE" && -f "$ATH12K_ARCHIVE" ]] && GPU_EXTRA_ARGS+=(--ath12k-archive "$ATH12K_ARCHIVE")
+        if [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" && -n "$ATH12K_ARCHIVE" && -f "$ATH12K_ARCHIVE" ]]; then
+            GPU_EXTRA_ARGS+=(--ath12k-include "$ATH12K_INCLUDE" --ath12k-archive "$ATH12K_ARCHIVE")
+            [[ "${XY_ENABLE_AWDL:-0}" == "1" ]] && GPU_EXTRA_ARGS+=(--enable-awdl)
+        elif [[ -n "$ATH12K_INCLUDE" && -z "$ATH12K_ARCHIVE" ]]; then
+            echo "  NOTE: ATH12K_INCLUDE set without ATH12K_ARCHIVE; skipping Wi-Fi/AWDL objects (headers & archive must be paired)"
+        fi
         [[ -n "$QBT_ARCHIVE" && -f "$QBT_ARCHIVE" ]] && GPU_EXTRA_ARGS+=(--qbt-archive "$QBT_ARCHIVE")
         python3 -B "$BOARD_REPO/package/adreno830/build_adreno830_wave80.py" \
             --tree "$TREE" \
@@ -280,7 +284,20 @@ else
         [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
     fi
 
-    echo "=== [5c/8] Build RELEASE fileset-reference kernel (provides 168-slot IOService ABI & prelink reference) ==="
+    echo "=== [5c/8] Build prerequisite kernel archives (corecrypto, ArmDTPlatform, ArmCpu, libpthread) & RELEASE fileset-reference ==="
+    (
+        cd "$TREE"
+        [[ -s "$TREE/build/corecrypto-2023/libcorecrypto_kernel_noasm.a" ]] || \
+            python3 -B "$TREE/scripts/build-corecrypto-14.py"
+        [[ -s "$TREE/build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a" ]] || \
+            python3 -B "$TREE/scripts/build-corecrypto-14.py" --namespace
+        [[ -s "$TREE/build/arm-dt-platform/libArmDTPlatform.a" ]] || \
+            python3 -B "$TREE/scripts/build-arm-driver.py" ArmDTPlatform
+        [[ -s "$TREE/build/armcpu/libArmCpu.a" ]] || \
+            python3 -B "$TREE/scripts/build-arm-driver.py" ArmCpu
+        [[ -s "$TREE/build/libpthread-kernel/libpthread_kernel.a" ]] || \
+            python3 -B "$TREE/scripts/build-libpthread-kernel.py"
+    )
     FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
     if [[ ! -f "$FILESET_REF" ]]; then
         (
@@ -315,18 +332,24 @@ else
         --native "$FILESET_REF"
     )
     if [[ -n "$GPU_OUT" && -s "$GPU_OUT/libAdreno830.late.a" ]]; then
+        # Provide <ArmSmmu4K/ArmSmmu4K.h> via include-shim/ArmSmmu4K -> package/storage-ufs/smmu-4k
+        ln -sfn "$BOARD_REPO/package/storage-ufs/smmu-4k" "$GPU_OUT/include-shim/ArmSmmu4K"
         ADAPTER_INCLUDES=(
             "$BOARD_REPO/package/adreno830"
             "$BOARD_REPO/package/adreno830/platform/sm8750"
+            "$BOARD_REPO/package/audio-adsp"
             "$BOARD_REPO/package/storage-ufs/smmu-4k"
+            "$GPU_OUT/include-shim"
             "$BOARD_REPO/kits/AdrenoPM4"
+            "$BOARD_REPO/soc/sm8750/kits"
             "$BOARD_REPO/soc/sm8750/kits/Sm8750Platform"
             "$GPU_OUT/include-shim/sub"
             "$GPU_OUT/xuanyuan-gpu-inputs"
             "$BOARD_REPO/package/24b119-adapters"
             "$BOARD_REPO/kits"
         )
-        [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" ]] && ADAPTER_INCLUDES+=("$ATH12K_INCLUDE")
+        [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" && -n "$ATH12K_ARCHIVE" && -f "$ATH12K_ARCHIVE" ]] && \
+            ADAPTER_INCLUDES+=("$ATH12K_INCLUDE")
         ADAPTER_ENV+=(
             "XY_USB_DEVICE_ENABLED=${XY_USB_DEVICE_ENABLED:-1}"
             "UNIXNU_A830_LATE_ARCHIVE=$GPU_OUT/libAdreno830.late.a"
