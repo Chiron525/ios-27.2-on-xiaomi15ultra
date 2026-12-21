@@ -1,0 +1,14 @@
+{
+  "image_bytes": 6201278464,
+  "blocks_verified": 1513984,
+  "image_sha256": "e373249ad01fbfa0f1b6ff57a869c390602a1224f99ad008c16e377a29e8e80e",
+  "volume_uuid": "2355BF5E-12D4-4AAF-8324-F90F97E0E1D4",
+  "generation": 1,
+  "trusted_key_sha256": "02c7d8aa08363b19f87afa9dedf9b4fe61f5239775a532c2115e1a3ed92f6b17",
+  "real_c_signature_and_block_verification": true,
+  "original_image_modified": false,
+  "host_only": true,
+  "boot_root_authenticated": false,
+  "qemu_tested": false,
+  "hardware_tested": false
+}

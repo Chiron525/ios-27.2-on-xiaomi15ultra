@@ -201,6 +201,7 @@ static unsigned hostReserveReadSlot ()
 
 static IOReturn hostRetireReadSlot (unsigned slot, uint64_t lba, IOReturn status)
 {
+  countUfsIoError (status);
   if (status == kIOReturnIOError || status == kIOReturnTimeout) {
     const uint64_t previous = __atomic_fetch_or (&gUfsReadState, kUfsReadFailed, __ATOMIC_ACQ_REL);
     if (!(previous & kUfsReadFailed)) kprintf ("XGPU UFSQUEUE fault=%x slot=%u lba=%llu\n", status, slot + 1, lba);

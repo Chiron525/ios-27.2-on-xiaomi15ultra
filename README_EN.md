@@ -30,22 +30,25 @@ Following [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CO
 | Video Decode (`QcomIris`) | ✅ Working | Hardware decode pipeline wired |
 | Camera (`CAMSS`) | ⏳ Planned | Not yet ported for SM8750 |
 
-## Reproducible UniXNU Overlay & Build Setup
+## Clean-Room Reproducible Build (Zero Prior `esp.img` Required)
 
-All 62 XNU 12377 patches (4 upstream-tracked + 58 local patches covering SMP, 8/16 GiB 4K bootstrap tables, 12 GiB KVA budget, T8160 PAUTH/CSSC/ISA compat, Phase 2/3 drivers, Wave 79 shared shader cache, and Wave 80), the complete `profiles/os/ios-27.2-24B119/` OS profile, `soc/sm8750/` SoC support package, `patches/unixnu-upstream/unixnu-24b119-host-overlay.patch`, and the full Boot 388/389/390–394 build scripts (`scripts/build_boot_wave74.py`, `scripts/build_boot388_wave79c_coldperf.sh`, `scripts/build_boot389_wave79c_gold.sh`, `scripts/build_boot394_xnu_12g_esp.sh`) are included in this repository:
+> **Why NO `esp.img` or `trusted-key.bin` is committed**:
+> - Under official [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CONTRIBUTING.md) (`Private blobs`), committing any `esp.img` is **strictly prohibited** because it contains Apple's prelinked `kernelcache`, `StaticTrustCache`, and `DeviceTree`.
+> - Likewise, `trusted-key.bin` (395-byte `VROOTKEY` owner anchor) and `manifest.header.bin` are **device-private owner anchors** generated locally by each builder via upstream `scripts/make-root-policies.py`. Only public `scripts/policies/ios-27.2-24B119/{OS,SystemOS}/verification.json` metadata is committed.
+> - Archived `scripts/build_boot388..394*` scripts are historical local incremental regression scripts (which verified prior local Boot 389–393 `esp.img` SHA-256 baselines). **For clean-room third-party builds with zero prior `esp.img` dependency, use `scripts/build_from_scratch_wave80_12g.sh`** (see [`scripts/README.md`](scripts/README.md)).
+
+All 62 XNU 12377 patches (4 upstream-tracked + 58 local patches), the complete `profiles/os/ios-27.2-24B119/` OS profile, `soc/sm8750/`, self-contained Wave 80 `package/storage-ufs/` (`XuanyuanStorageStart.cpp`, `SourceRootBinding.cpp`, `DadaUfs.cpp`, `smmu-4k/ArmSmmu4K*.c`, `build-storage-archive.py`), `kits/AdrenoPM4/`, `package/adreno830/gpu-inputs/`, `scripts/relocate-*.py`, and the complete 24B119 → Wave 80 ADT patch chain are included:
 
 ```bash
 git clone https://github.com/UniXNU/UniXNU
-cd UniXNU
-git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
-git apply ../ios-27.2-on-xiaomi15ultra/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch
-cp -r ../ios-27.2-on-xiaomi15ultra/profiles/os/ios-27.2-24B119 profiles/os/
-cp -r ../ios-27.2-on-xiaomi15ultra/scripts/policies/ios-27.2-24B119 scripts/policies/
-cp ../ios-27.2-on-xiaomi15ultra/scripts/data/ioaccelerator-base-abi-24B119.json scripts/data/
-mkdir -p kits/XnuPrelink/fixtures
-cp ../ios-27.2-on-xiaomi15ultra/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json kits/XnuPrelink/fixtures/
-./unixnu defconfig xuanyuan_ipados27_defconfig -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
-./unixnu status --json -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
+git -C UniXNU checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+
+UNIXNU_ROOT="$PWD/UniXNU" \
+BOARD_REPO="$PWD/ios-27.2-on-xiaomi15ultra" \
+OS_RAW_IMG=/path/to/OS.raw \
+SYSTEMOS_RAW_IMG=/path/to/SystemOS.raw \
+OUT_DIR="$PWD/out-xuanyuan-wave80-12g" \
+bash ios-27.2-on-xiaomi15ultra/scripts/build_from_scratch_wave80_12g.sh
 ```
 
 ## Credits

@@ -1,0 +1,31 @@
+--- a/NativeRamBlock.cpp
++++ b/NativeRamBlock.cpp
+@@ -23,8 +23,8 @@
+ 
+ extern "C" {
+ extern unsigned long gPhysBase, gPhysSize;
+-// The kernel's release of loader memory (payload-addon-release.patch); absent in a kernel without it.
+-bool ml_static_mfree_prepare(vm_offset_t, vm_size_t) __attribute__((weak_import));
++// This board retains the packed seed for the duration of the test.
++static constexpr bool (*ml_static_mfree_prepare)(vm_offset_t, vm_size_t) = nullptr;
+ void IODTFreeLoaderInfo(const char *, void *, int);
+ int native_ram_block_volume_device(const char *, dev_t *, char *, size_t);
+ volatile uint32_t native_ram_block_ready = 0;
+@@ -43,7 +43,7 @@
+ int native_ufs_store_read(uint64_t, uint32_t, void *) __attribute__((weak_import));
+ int native_ufs_store_write(uint64_t, uint32_t, const void *) __attribute__((weak_import));
+ // Write without forced unit access (the device's write cache may hold it until native_ufs_store_sync). Present: write back.
+-int native_ufs_store_write_cached(uint64_t, uint32_t, const void *) __attribute__((weak_import));
++static constexpr int (*native_ufs_store_write_cached)(uint64_t, uint32_t, const void *) = nullptr;
+ int native_ufs_store_sync(void) __attribute__((weak_import));
+ unsigned native_ufs_store_gpt_check(void) __attribute__((weak_import));
+ // Diagnostics. state: 0 off, 1 blank (read-only probe), 2 resumed, 3 fresh (Install and boot), 4 refused/failed, 5 degraded after an I/O
+@@ -279,7 +279,7 @@
+           }
+         }
+         // Direct and read-write: write back when the store offers cached writes and data-fua=1 does not ask for write through.
+-        if (direct && overlay.active && !overlay.readOnly && &native_ufs_store_write_cached && !fuaRequested()) {
++        if (direct && overlay.active && !overlay.readOnly && native_ufs_store_write_cached && !fuaRequested()) {
+           dirtyBytes = persist::bitmapBlocks(pages);
+           dirtyBits = static_cast<uint8_t *>(IOMallocZero(dirtyBytes));
+           flushCall = dirtyBits ? thread_call_allocate(flushTimer, this) : nullptr;

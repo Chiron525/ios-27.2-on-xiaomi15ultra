@@ -1094,8 +1094,20 @@ struct UfsHost {
 };
 UfsHost gHost = { OSSharedPtr<IOMemoryMap> (), OSSharedPtr<IOMemoryMap> (), 0, nullptr, nullptr, 0, nullptr, false };
 
+constexpr uint32_t kAhitSupported = 1u << 23;
+constexpr uint32_t kAhit50Ms = 0x00000c32u; // 50 ticks at the 1 ms scale.
+static uint32_t gAhitCap, gAhitHwVer, gAhitCfg, gAhitBefore, gQuiesceCalls;
+static uint32_t gUfsIoErrors;
+
+static void countUfsIoError (IOReturn result)
+{
+  if (result == kIOReturnIOError || result == kIOReturnTimeout)
+    __atomic_fetch_add (&gUfsIoErrors, 1u, __ATOMIC_RELAXED);
+}
+
 static IOReturn recordTransport (IOReturn result, uint32_t ocs)
 {
+  countUfsIoError (result);
   gRootDiagnostic.result = static_cast<uint32_t> (result);
   gRootDiagnostic.ocs = ocs;
   static unsigned recheckLogs = 0;
@@ -1744,6 +1756,22 @@ static bool hostBringUp (const char **why)
       }
 #endif
       gHost.ready = true;
+
+      gAhitCap = read32 (gHost.hc, 0x00);
+      gAhitHwVer = read32 (gHost.hc, 0x100);
+      gAhitCfg = read32 (gHost.hc, 0xfc);
+      gAhitBefore = read32 (gHost.hc, 0x18);
+      uint32_t ahitAfter = gAhitBefore;
+      if (gAhitCap & kAhitSupported) {
+        hostWrite (0x18, kAhit50Ms);
+        ahitAfter = read32 (gHost.hc, 0x18);
+      }
+      static bool loggedAhit;
+      if (!loggedAhit) {
+        loggedAhit = true;
+        kprintf ("XGPU XUFS AHIT cap=0x%08x ver=0x%08x cfg=0x%08x ahit=0x%x->0x%x\n",
+                 gAhitCap, gAhitHwVer, gAhitCfg, gAhitBefore, ahitAfter);
+      }
       return true;
     }
     if (gHost.poisoned) break;
@@ -1753,6 +1781,68 @@ static bool hostBringUp (const char **why)
   *why = "LUN 0 not ready";
   return false;
 }
+}
+
+extern "C" void xuanyuan_ufs_quiesce (void)
+{
+  if (!gHost.lock) return;
+  IOLockLock (gHost.lock);
+  if (!gHost.hc || !gHost.ready) {
+    IOLockUnlock (gHost.lock);
+    return;
+  }
+  ++gQuiesceCalls;
+#if defined(BH547_UFS_QUEUED_IO)
+  // Exclude new reservations while existing reads retire and doorbells drain.
+  __atomic_fetch_or (&gUfsReadState, kUfsReadGateClosed, __ATOMIC_ACQ_REL);
+#endif
+  hostWrite (0x18, 0u);
+  uint64_t deadline;
+  clock_interval_to_deadline (50, kMillisecondScale, &deadline);
+  bool idle;
+  do {
+    idle = read32 (gHost.hc, 0x58) == 0 && read32 (gHost.hc, 0x78) == 0;
+#if defined(BH547_UFS_QUEUED_IO)
+    idle = idle && !(__atomic_load_n (&gUfsReadState, __ATOMIC_ACQUIRE) & kUfsReadMask);
+#endif
+    if (idle) break;
+    IODelay (25);
+  } while (mach_absolute_time () < deadline);
+
+  constexpr uint32_t kUicComplete = 0x400u;
+  const uint32_t hcs = read32 (gHost.hc, 0x30);
+  if (idle && hcs != 0xffffffffu && (hcs & 0x8u)) {
+    hostWrite (0x20, kUicComplete); // Clear a stale completion before submitting.
+    hostWrite (0x90, 0x18u); // DME_HIBERNATE_EXIT
+    clock_interval_to_deadline (50, kMillisecondScale, &deadline);
+    do {
+      const uint32_t status = read32 (gHost.hc, 0x20);
+      if (status == 0xffffffffu) break;
+      if (status & kUicComplete) {
+        hostWrite (0x20, kUicComplete);
+        break;
+      }
+      IODelay (25);
+    } while (mach_absolute_time () < deadline);
+  }
+  hostUnlockExclusive ();
+}
+
+extern "C" void xuanyuan_ufs_get_ahit_diag (uint32_t out[8])
+{
+  if (!out) return;
+  auto *lock = gHost.lock;
+  if (lock) IOLockLock (lock);
+  out[0] = gAhitCap;
+  out[1] = gAhitHwVer;
+  out[2] = gAhitCfg;
+  out[3] = gAhitBefore;
+  out[4] = gHost.hc && gHost.ready ? read32 (gHost.hc, 0x18) : 0;
+  out[5] = __atomic_load_n (&gUfsIoErrors, __ATOMIC_RELAXED);
+  out[6] = gQuiesceCalls;
+  const uint64_t lun5Writes = xuanyuan_efs_lun5_write_count ();
+  out[7] = lun5Writes > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t> (lun5Writes);
+  if (lock) IOLockUnlock (lock);
 }
 
 namespace {
@@ -2346,8 +2436,8 @@ void *NativeUfsBlock::allocCompressedChunk (void *context)
     return nullptr;
   }
   if (self->compressedSlabRem == 0) {
-    // Keep >= 1.75 GiB (458,752 * 4 KiB pages) free for iOS 27.2 + xpool=768 + userspace + PosterBoard.
-    if (vm_page_free_count < 458752u) {
+    // Keep >= 2.0 GiB (524,288 * 4 KiB pages) free for iOS 27.2 + xpool=2048 + userspace + PosterBoard.
+    if (vm_page_free_count < 524288u) {
       return nullptr;
     }
     struct vm_page *pages = nullptr;
@@ -2491,7 +2581,7 @@ bool NativeUfsBlock::configureVerification ()
     return false;
   }
   unsigned slots = 1;
-  const unsigned maxForVolume = (strcmp (label, "SystemOS") == 0) ? 1024u : 256u;
+  const unsigned maxForVolume = (strcmp (label, "SystemOS") == 0) ? 1536u : 384u;
   if (PE_parse_boot_argn ("xy-ufs-cache", &slots, sizeof (slots)) && slots > 1) {
     compressedCacheSlots = (slots <= maxForVolume) ? slots : maxForVolume;
   }
@@ -3544,7 +3634,9 @@ bool NativeUfs::startRoot (IOService *provider)
     IOLockLock (gHost.lock);
     const bool changed = padReady && !gHost.poisoned;
     if (changed) kprintf ("XGPU XDMA ufs before-reset read=1 lun=0 lba=0 bytes=4096\n");
+    if (changed && (gAhitCap & kAhitSupported)) hostWrite (0x18, 0u);
     const bool passed = changed && hostWarmResetProbe (&why, guardProbe, pad, savedPad, before);
+    if (passed && (gAhitCap & kAhitSupported)) hostWrite (0x18, kAhit50Ms);
     gHost.poisoned = gHost.poisoned || (!passed && changed);
     gHost.ready = !gHost.poisoned;
     if (gHost.poisoned) (void)xuanyuan_apps_dma_quarantine (AppsDmaDevice::Ufs);

@@ -57,14 +57,16 @@ ios-27.2-on-xiaomi15ultra/
 ├── soc/
 │   └── sm8750/                      # SM8750 通用 SoC 支持包（soc.toml、sm8750.config、sm8750.dtsi、Sm8750Platform、sm8750-smp.patch）
 ├── kits/
+│   ├── AdrenoPM4/                   # Adreno PM4 开源命令流/着色器构造工具包
 │   └── XnuPrelink/fixtures/         # 24B119 Fileset 符号映射元数据（fileset-24B119-symbols.json）
 ├── dts/
 │   └── xuanyuan.dts                 # 小米 15 Ultra SM8750 设备树
 ├── package/
 │   ├── 24b119-adapters/             # 板级适配驱动（GNSS/基带/IPA/USB-C Gen2/触控/背光/电池/按键/GPU 探针）
 │   ├── audio-adsp/                  # ADSP 音频、TAS25xx 功放、麦克风、马达、手电筒、SSC 传感器
-│   ├── adreno830/                   # Adreno 830 内核驱动（含 NativeAdrenoPublish 准入保护、2 GiB NativeAdrenoMemory、A830Dcvs、XuanyuanCpuFreq）
-│   └── storage-ufs/                 # DadaUfs / QcomUfsDma SMMU 存储驱动
+│   ├── adreno830/                   # Adreno 830 内核驱动（含 NativeAdrenoPublish 准入保护、2 GiB NativeAdrenoMemory、A830Dcvs、XuanyuanCpuFreq、gpu-inputs 生成器）
+│   ├── display/                     # Wave 80 120Hz 软件打断动画显示驱动（NativeLegacyDisplay.cpp）
+│   └── storage-ufs/                 # 完全自包含的 Wave 80 UFS 存储驱动（DadaUfs.cpp、XuanyuanStorageStart.cpp、SourceRootBinding.cpp、smmu-4k/ArmSmmu4K*.c、build-storage-archive.py）
 ├── patches/
 │   ├── unixnu-upstream/             # 基于 UniXNU 8542980d 的宿主机脚本与预链接叠加补丁（unixnu-24b119-host-overlay.patch）
 │   ├── xnu-12377/                   # 设备级 XNU 补丁（series）
@@ -80,9 +82,12 @@ ios-27.2-on-xiaomi15ultra/
 │   ├── iris-vt/                     # XuanyuanIrisVTPlugin（VideoToolbox 硬件解码插件）
 │   └── audio-hal/                   # XuanyuanAudio CoreAudio HAL 源码
 ├── scripts/
+│   ├── README.md                    # 从零构建脚本 vs 历史增量回归脚本区分指南
+│   ├── build_from_scratch_wave80_12g.sh # 推荐：零历史 esp.img 依赖的 Wave 80 (12 GiB) 从零构建与 ESP 打包入口
 │   ├── data/                        # 24B119 IOAccelerator ABI 描述（ioaccelerator-base-abi-24B119.json）
-│   ├── policies/ios-27.2-24B119/    # 24B119 prelink 回归策略（prelink-regression.json）
-│   └── *.sh / *.py                  # 全套可复现构建脚本（含 build_boot_wave74.py、Boot 388/389 Wave 79c 与 Boot 390–394 Wave 80 脚本及 ESP 静态校验）
+│   ├── policies/ios-27.2-24B119/    # 24B119 prelink 回归策略与 OS/SystemOS verification.json 元数据（不含私有 trusted-key.bin）
+│   ├── relocate-*.py / patch_adt_*.py # Mach-O __KLDDATA 重定位工具与完整 24B119->Wave 80 ADT 补丁链
+│   └── build_boot386..394*          # 归档的本地增量回归构建脚本（仅供审计参考）
 └── docs/
     ├── HANDOFF_BOOT394_BASELINE.md  # Boot 394 Wave 80（12 GiB RAM + 2 GiB VRAM + 1.5 GiB UFS + 120Hz 打断动画）金牌基线交接文档
     ├── HANDOFF_BOOT388_BASELINE.md  # Boot 388 Wave 78+79c 金牌基线交接文档
@@ -98,27 +103,33 @@ ios-27.2-on-xiaomi15ultra/
    - 上游主仓：[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)
    - 参考设备与组件：[UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)、[UniXNU/AdrenoMetal](https://github.com/UniXNU/AdrenoMetal)、[UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi)、[UniXNU/QcaBluetooth](https://github.com/UniXNU/QcaBluetooth)、[UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband)、[UniXNU/QcomIris](https://github.com/UniXNU/QcomIris)
 2. **准备本地专有文件**：按 [`proprietary-files.txt`](proprietary-files.txt) 从你合法持有的 iOS 27.2 (`24B119`) IPSW 与小米 15 Ultra 原厂固件中提取所需文件至本地缓存目录，并先备份原厂 `boot_a.img`。
-3. **按 UniXNU 标准流程应用 24B119 叠加层并构建**：
+3. **按 UniXNU 标准流程从零构建 Wave 80（12 GiB）镜像（零历史 `esp.img` 依赖）**：
+   > **关于 `esp.img` 与 `trusted-key.bin` 的合规说明**：
+   > - 根据上游 [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CONTRIBUTING.md)（`Private blobs` 条款），**严禁向 Git 仓库提交任何 `esp.img`**（内含 Apple 预链接 `kernelcache`、`StaticTrustCache` 与 `DeviceTree`）。
+   > - 同样根据 UniXNU VerifiedRoot 规范，`trusted-key.bin`（395 字节 `VROOTKEY` 设备主锚点）和 `manifest.header.bin` 属于**设备私有签名锚点**，绝不入库；仓库仅保留公开的 `scripts/policies/ios-27.2-24B119/{OS,SystemOS}/verification.json` 元数据，每位构建者在本地通过上游 `scripts/make-root-policies.py` 对自己合法提取的 `OS`/`SystemOS` 镜像签发生成。
+   > - 仓库内 `scripts/build_boot388..394*` 为开发期本地增量对比回归脚本（会校验前序本地 `esp.img` 的 SHA-256）；**第三方从零复现请直接使用 `scripts/build_from_scratch_wave80_12g.sh`**（详情见 [`scripts/README.md`](scripts/README.md)）。
+
    ```bash
    # 1) 检出锁定版本的上游 UniXNU（见 feeds.toml）
    git clone https://github.com/UniXNU/UniXNU
-   cd UniXNU
-   git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+   git -C UniXNU checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
 
-   # 2) 合入 24B119 宿主机叠加补丁与完整 OS Profile / 策略 / 符号元数据
-   git apply ../ios-27.2-on-xiaomi15ultra/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch
-   cp -r ../ios-27.2-on-xiaomi15ultra/profiles/os/ios-27.2-24B119 profiles/os/
-   cp -r ../ios-27.2-on-xiaomi15ultra/scripts/policies/ios-27.2-24B119 scripts/policies/
-   cp ../ios-27.2-on-xiaomi15ultra/scripts/data/ioaccelerator-base-abi-24B119.json scripts/data/
-   mkdir -p kits/XnuPrelink/fixtures
-   cp ../ios-27.2-on-xiaomi15ultra/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json kits/XnuPrelink/fixtures/
-
-   # 3) 按 UniXNU 标准命令配置与验证（使用仓库内置 soc/sm8750）
-   ./unixnu defconfig xuanyuan_ipados27_defconfig -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
-   ./unixnu fetch -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
-   ./unixnu status --json -D ../ios-27.2-on-xiaomi15ultra --local-module sm8750=../ios-27.2-on-xiaomi15ultra/soc/sm8750
+   # 2) （首次构建）从自己合法提取的 24B119 OS / SystemOS 镜像本地生成设备私有 trusted-key.bin，
+   #    并一键完成 24B119 叠加层合入、XNU 12377 编译、自包含 libXuanyuanStorage.a 编译、
+   #    12 GiB ADT 补丁与全新 128 MiB FAT32 esp.img 打包（无需任何 Boot 389–393 esp.img）：
+   UNIXNU_ROOT="$PWD/UniXNU" \
+   BOARD_REPO="$PWD/ios-27.2-on-xiaomi15ultra" \
+   OS_RAW_IMG=/path/to/OS.raw \
+   SYSTEMOS_RAW_IMG=/path/to/SystemOS.raw \
+   OUT_DIR="$PWD/out-xuanyuan-wave80-12g" \
+   bash ios-27.2-on-xiaomi15ultra/scripts/build_from_scratch_wave80_12g.sh
    ```
-   完整内核预链接与 ESP 打包脚本（`build_boot_wave74.py`、Boot 388/389 Wave 79c 构建链 `build_boot388_wave79c_coldperf.sh` / `build_a830_wave79c_boot388.py` / `build_gpu_wave79c.py` / `build_boot389_wave79c_gold.sh`、以及 Boot 390–394 Wave 80 构建链 `build_boot394_xnu_12g_esp.sh` / `verify_wave80_boot394.py`）均已完整收录于 [`scripts/`](scripts/)。
+   若需独立编译 Wave 80 存储归档 `libXuanyuanStorage.a`，可直接运行已完全自包含的：
+   ```bash
+   python3 ios-27.2-on-xiaomi15ultra/package/storage-ufs/build-storage-archive.py \
+       --tree "$TREE" --core "$UNIXNU_ROOT" \
+       --policy-dir "$POLICY_DIR" --out "$OUT_DIR/storage-runtime"
+   ```
 
 ---
 

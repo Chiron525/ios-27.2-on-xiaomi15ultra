@@ -1,0 +1,32 @@
+[
+  {
+    "name": "gen80000_gmu.bin",
+    "android_path": "/vendor/firmware/gen80000_gmu.bin",
+    "size": 88896,
+    "sha256": "1ad8175e6cd01ea76c64d20b83600038c52dd29844b48d57b11b769b038863a5"
+  },
+  {
+    "name": "gen80000_sqe.fw",
+    "android_path": "/vendor/firmware/gen80000_sqe.fw",
+    "size": 111476,
+    "sha256": "30ee3301534f95799d4afaf73864f3c369baa5a5dea8481e7f0cb8cc941f396c"
+  },
+  {
+    "name": "gen80000_aqe.fw",
+    "android_path": "/vendor/firmware/gen80000_aqe.fw",
+    "size": 25044,
+    "sha256": "67562ad5baae3a133c92a6e48a9d1b1a9a867fe2f85b49324e244e963f3b89c5"
+  },
+  {
+    "name": "gen80000_zap.mbn",
+    "android_path": "/odm/firmware/gen80000_zap.mbn",
+    "size": 12088,
+    "sha256": "a8c495fe03c3a1d65f8ddc5b751b3cb3ee615bc6212ed32a3e272197d2b9a33d"
+  },
+  {
+    "name": "runtime.dtb",
+    "android_path": "/sys/firmware/fdt",
+    "size": 1004306,
+    "sha256": "6bcb7aff275434f0b57566d90bdc0c7d9f06563ed9dd201244f06759f87beccd"
+  }
+]

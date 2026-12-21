@@ -1,7 +1,12 @@
-# Required proprietary inputs for Xiaomi 15 Ultra (xuanyuan, SM8750, iOS 27.2 / 24B119).
-# Per UniXNU policy, NEVER commit Apple IPSWs, kernelcaches, disk images, trust caches,
-# Data seeds, or Qualcomm/Xiaomi vendor firmware binaries to Git.
-# Place extracted files under .cache/firmware/ locally before building.
+# Required proprietary inputs & locally generated private artifacts for Xiaomi 15 Ultra
+# (xuanyuan, SM8750, iOS 27.2 / 24B119).
+#
+# Per official UniXNU CONTRIBUTING.md ("Private blobs"), NEVER commit:
+#   - Apple IPSWs, kernelcaches, DMGs, trust caches, Data seeds, or ESP disk images (`esp.img`),
+#   - Qualcomm / Xiaomi stock vendor firmware blobs (`.mbn`, `.bin`, `.fw`, `.tlv`, `.mdt`, `runtime.dtb`),
+#   - Device-private VerifiedRoot owner keys (`trusted-key.bin`, `manifest.header.bin`).
+#
+# Place extracted proprietary blobs under `.cache/firmware/` (gitignored) locally before building.
 #
 # Format: relative_path | source | notes
 
@@ -9,10 +14,26 @@
 apple/ios-27.2-24B119/iPhone19,7_27.2_24B119_Restore.ipsw | User-supplied Apple IPSW | OS/SystemOS root windows, donor kernelcache, DeviceTree
 apple/ios-27.2-24B119/txm.bin | Apple 24B119 IPSW BuildManifest TXM | Strict XnuPrelink reference
 
-# Qualcomm SM8750 Adreno 830 GPU firmware (extracted from stock Xiaomi 15 Ultra vendor_fw)
-firmware/qcom/sm8750/gen80200_sqe.fw | Xiaomi 15 Ultra stock firmware | Adreno 830 CP SQE microcode
-firmware/qcom/sm8750/gen80200_gmu.bin | Xiaomi 15 Ultra stock firmware | Adreno 830 GMU firmware
-firmware/qcom/sm8750/gen80200_zap.mbn | Xiaomi 15 Ultra stock firmware | Adreno 830 ZAP shader
+# Locally generated device-private VerifiedRoot owner anchors (NEVER commit; generate locally)
+# Command:
+#   python3 <UNIXNU_ROOT>/scripts/make-root-policies.py --tree <TREE> \
+#     --output <POLICY_DIR> \
+#     --window OS=<OS_RAW_IMG>:0A1F8F3F-D848-49EA-9F0B-FA37655CF95E \
+#     --window SystemOS=<SYSTEMOS_RAW_IMG>:2355BF5E-12D4-4AAF-8324-F90F97E0E1D4
+policies/ios-27.2-24B119/OS/trusted-key.bin | Generated locally by make-root-policies.py | 395-byte VROOTKEY device-owner anchor (NEVER commit)
+policies/ios-27.2-24B119/OS/manifest.header.bin | Generated locally by make-root-policies.py | 544-byte signed OS root header (NEVER commit)
+policies/ios-27.2-24B119/SystemOS/trusted-key.bin | Generated locally by make-root-policies.py | 395-byte VROOTKEY device-owner anchor (NEVER commit)
+policies/ios-27.2-24B119/SystemOS/manifest.header.bin | Generated locally by make-root-policies.py | 544-byte signed SystemOS root header (NEVER commit)
+
+# Locally generated ESP output image (NEVER commit; contains Apple prelinked kernelcache & trustcache)
+out/esp.img | Generated locally by scripts/build_from_scratch_wave80_12g.sh | 128 MiB FAT32 UniXNU ESP (prohibited from Git per UniXNU CONTRIBUTING.md)
+
+# Qualcomm SM8750 Adreno 830 GPU firmware & Android FDT (pinned in package/adreno830/gpu-inputs/android-inputs.json)
+firmware/qcom/sm8750/gen80000_gmu.bin | Xiaomi 15 Ultra /vendor/firmware/gen80000_gmu.bin | Adreno 830 GMU firmware (88,896 B)
+firmware/qcom/sm8750/gen80000_sqe.fw | Xiaomi 15 Ultra /vendor/firmware/gen80000_sqe.fw | Adreno 830 CP SQE microcode (111,476 B)
+firmware/qcom/sm8750/gen80000_aqe.fw | Xiaomi 15 Ultra /vendor/firmware/gen80000_aqe.fw | Adreno 830 AQE microcode (25,044 B)
+firmware/qcom/sm8750/gen80000_zap.mbn | Xiaomi 15 Ultra /odm/firmware/gen80000_zap.mbn | Adreno 830 ZAP shader (12,088 B)
+firmware/qcom/sm8750/runtime.dtb | Xiaomi 15 Ultra /sys/firmware/fdt | Stock Android runtime FDT for prepare-xuanyuan-gpu-inputs.py (1,004,306 B)
 
 # Qualcomm SM8750 ADSP / Audio / Sensors firmware
 firmware/qcom/sm8750/adsp.mdt | Xiaomi 15 Ultra stock firmware | ADSP subsystem + SSC sensors + AudioReach
