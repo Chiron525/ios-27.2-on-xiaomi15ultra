@@ -21,17 +21,20 @@
 #   DARWINBOOT_EFI=<path>    Optional prebuilt local 16 GiB Drivers/DarwinBoot.efi
 #   SCRATCH_DATA_IMG=<path>  Required packed 24B119 Data seed for CONFIG_XNU_OWNER_DATA_MOUNT
 #                            (passed as --data-ramdisk to unixnu build kernel & payload)
-#   TRUST_CACHE=<path>       Optional static trust cache (--trust-cache)
-#   OWNER_TRUST_CACHE=<path> Optional owner trust cache bundle (--owner-trust-cache)
-#   GPU_ADDON=<path>         Optional NGPUADD2 GPU addon (--gpu-addon)
-#   BOOTAA64_EFI=<path>      Optional standalone EFI/BOOT/BOOTAA64.EFI fallback loader
-#   PREBUILT_KERNEL=<path>   Optional prelinked kernel.macho to skip kernel compilation and
-#                            only run payload + 12 GiB ADT patch + esp.img packing
-#   ATH12K_INCLUDE=<dir>     Optional Ath12kWifi include dir (containing nw_abi.h) so
-#                            build_adreno830_wave80.py also compiles WifiNet/XuanyuanWifiAwdl
-#   ATH12K_ARCHIVE=<path>    Optional libAth12kWifi.a to merge into libAdreno830.late.a
-#   QBT_ARCHIVE=<path>       Optional libQcaBluetooth.a to merge into libAdreno830.late.a
-#   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
+#   KERNELCACHE_24B119=<path> Decompressed 24B119 Apple kernelcache (for build-adapters.py & prelink;
+#                             auto-detected from $UNIXNU_ROOT/.cache/ipsw if omitted)
+#   TRUST_CACHE=<path>        Optional static trust cache (--trust-cache)
+#   OWNER_TRUST_CACHE=<path>  Optional owner trust cache bundle (--owner-trust-cache)
+#   GPU_ADDON=<path>          Optional NGPUADD2 GPU addon (--gpu-addon)
+#   BOOTAA64_EFI=<path>       Optional standalone EFI/BOOT/BOOTAA64.EFI fallback loader
+#   PREBUILT_KERNEL=<path>    Optional prelinked kernel.macho to skip kernel compilation and
+#                             only run payload + 12 GiB ADT patch + esp.img packing
+#   ATH12K_INCLUDE=<dir>      Optional Ath12kWifi include dir (containing nw_abi.h) so
+#                             build_adreno830_wave80.py also compiles WifiNet/XuanyuanWifiAwdl
+#   ATH12K_ARCHIVE=<path>     Optional libAth12kWifi.a to merge into libAdreno830.late.a
+#   QBT_ARCHIVE=<path>        Optional libQcaBluetooth.a to merge into libAdreno830.late.a
+#   QBT_INCLUDE=<dir>         Optional QcaBluetooth include dir for A830Probe BT hooks
+#   WDT_SECONDS=840           Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
 #   UNIQUE_CHIP_ID=<hex64>   Optional 64-bit hex unique-chip-id for ADT /chosen (default: random local seed)
 #   WIFI_MAC_ADDR=<hex12>    Optional 6-byte locally administered Wi-Fi MAC (default: 02:00:00:00:00:01)
@@ -49,6 +52,7 @@ POLICY_DIR="${POLICY_DIR:-$OUT_DIR/policies/ios-27.2-24B119}"
 UEFI_DEVICE="${UEFI_DEVICE:-}"
 DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
+KERNELCACHE_24B119="${KERNELCACHE_24B119:-}"
 TRUST_CACHE="${TRUST_CACHE:-}"
 OWNER_TRUST_CACHE="${OWNER_TRUST_CACHE:-}"
 GPU_ADDON="${GPU_ADDON:-}"
@@ -57,6 +61,7 @@ PREBUILT_KERNEL="${PREBUILT_KERNEL:-}"
 ATH12K_INCLUDE="${ATH12K_INCLUDE:-}"
 ATH12K_ARCHIVE="${ATH12K_ARCHIVE:-}"
 QBT_ARCHIVE="${QBT_ARCHIVE:-}"
+QBT_INCLUDE="${QBT_INCLUDE:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
 UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-}"
@@ -96,15 +101,29 @@ need_cmd mdir
 
 mkdir -p -- "$OUT_DIR"
 
-echo "=== [1/8] Apply 24B119 host overlay, OS profile, policies & Wave 80 display onto UniXNU ==="
-if [[ "$SKIP_OVERLAY" != "1" ]]; then
-    if git -C "$UNIXNU_ROOT" apply --check "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch" 2>/dev/null; then
-        git -C "$UNIXNU_ROOT" apply "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch"
-    elif git -C "$UNIXNU_ROOT" apply --reverse --check "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch" 2>/dev/null; then
-        echo "  (unixnu-24b119-host-overlay.patch already applied)"
+echo "=== [1/8] Apply 24B119 host & submodule overlays, OS profile, policies & Wave 80 display onto UniXNU ==="
+apply_git_overlay() {
+    local repo="$1" patch_file="$2" label="$3"
+    if git -C "$repo" apply --check "$patch_file" 2>/dev/null; then
+        git -C "$repo" apply "$patch_file"
+    elif git -C "$repo" apply --reverse --check "$patch_file" 2>/dev/null; then
+        echo "  ($label already applied)"
     else
-        die "unixnu-24b119-host-overlay.patch failed cleanly against $UNIXNU_ROOT (expected commit 8542980d02b4d2cc5c32ee3542de1760b2562aac)"
+        die "$label failed cleanly against $repo"
     fi
+}
+if [[ "$SKIP_OVERLAY" != "1" ]]; then
+    apply_git_overlay "$UNIXNU_ROOT" \
+        "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch" \
+        "unixnu-24b119-host-overlay.patch (expected UniXNU 8542980d)"
+    [[ -d "$UNIXNU_ROOT/kits/XnuPrelink/.git" || -f "$UNIXNU_ROOT/kits/XnuPrelink/.git" ]] && \
+        apply_git_overlay "$UNIXNU_ROOT/kits/XnuPrelink" \
+            "$BOARD_REPO/patches/unixnu-upstream/xnuprelink-24b119-overlay.patch" \
+            "xnuprelink-24b119-overlay.patch (expected XnuPrelink 440589b0)"
+    [[ -d "$UNIXNU_ROOT/drivers/ArmCpu/.git" || -f "$UNIXNU_ROOT/drivers/ArmCpu/.git" ]] && \
+        apply_git_overlay "$UNIXNU_ROOT/drivers/ArmCpu" \
+            "$BOARD_REPO/patches/unixnu-upstream/armcpu-sm8750-overlay.patch" \
+            "armcpu-sm8750-overlay.patch (expected ArmCpu 5f370269)"
 fi
 
 mkdir -p -- \
@@ -118,6 +137,7 @@ cp -a "$BOARD_REPO/scripts/policies/ios-27.2-24B119/." "$UNIXNU_ROOT/scripts/pol
 cp -f "$BOARD_REPO/scripts/data/ioaccelerator-base-abi-24B119.json" "$UNIXNU_ROOT/scripts/data/"
 cp -f "$BOARD_REPO/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json" "$UNIXNU_ROOT/kits/XnuPrelink/fixtures/"
 cp -f "$BOARD_REPO/package/display/NativeLegacyDisplay.cpp" "$UNIXNU_ROOT/drivers/GopFramebuffer/NativeLegacyDisplay.cpp"
+cp -f "$BOARD_REPO/package/display/NativeGpuTrace.h" "$UNIXNU_ROOT/drivers/GopFramebuffer/NativeGpuTrace.h"
 
 echo "=== [2/8] Configure, fetch & materialize UniXNU unified tree using repo-local soc/sm8750 ==="
 UNIXNU_COMMON_ARGS=(
@@ -233,6 +253,7 @@ else
     fi
     [[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
 
+    GPU_OUT=""
     if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
         echo "=== [5b/8] Build full Adreno 830 GPU init archive (libAdreno830.late.a, zero runtime.dtb required) ==="
         GPU_OUT="$OUT_DIR/adreno830-runtime"
@@ -259,22 +280,100 @@ else
         [[ -s "$GPU_OUT/libAdreno830.late.a" ]] || die "Failed to build $GPU_OUT/libAdreno830.late.a"
     fi
 
-    echo "=== [6/8] Build & prelink XNU 12377 kernel (fileset-reference + Wave 80 storage) & build payload ==="
+    echo "=== [5c/8] Build RELEASE fileset-reference kernel (provides 168-slot IOService ABI & prelink reference) ==="
+    FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+    if [[ ! -f "$FILESET_REF" ]]; then
+        (
+            cd "$TREE"
+            python3 -B "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" --tree "$TREE" --lto
+        )
+    fi
+    [[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
+
+    echo "=== [5d/8] Build libNativeLegacyDisplay.late.a (display/HID/USB/modem + merged libAdreno830.late.a) ==="
+    if [[ -z "$KERNELCACHE_24B119" ]]; then
+        for cand in \
+            "$UNIXNU_ROOT/.cache/ipsw"/*/kernelcache*.decompressed \
+            "$UNIXNU_ROOT/.cache/ipsw"/*/kernelcache* \
+            "$TREE/.cache/ipsw"/*/kernelcache*; do
+            if [[ -f "$cand" ]]; then
+                KERNELCACHE_24B119="$cand"
+                break
+            fi
+        done
+    fi
+    [[ -n "$KERNELCACHE_24B119" && -f "$KERNELCACHE_24B119" ]] || \
+        die "Set KERNELCACHE_24B119=/path/to/24B119/kernelcache.decompressed (required by build-adapters.py and prelink)"
+
+    ADAPTER_ENV=(
+        "CCC_OVERRIDE_OPTIONS=# +-mgeneral-regs-only"
+    )
+    ADAPTER_ARGS=(
+        --tree "$TREE"
+        --core "$UNIXNU_ROOT"
+        --cache "$KERNELCACHE_24B119"
+        --native "$FILESET_REF"
+    )
+    if [[ -n "$GPU_OUT" && -s "$GPU_OUT/libAdreno830.late.a" ]]; then
+        ADAPTER_INCLUDES=(
+            "$BOARD_REPO/package/adreno830"
+            "$BOARD_REPO/package/adreno830/platform/sm8750"
+            "$BOARD_REPO/package/storage-ufs/smmu-4k"
+            "$BOARD_REPO/kits/AdrenoPM4"
+            "$BOARD_REPO/soc/sm8750/kits/Sm8750Platform"
+            "$GPU_OUT/include-shim/sub"
+            "$GPU_OUT/xuanyuan-gpu-inputs"
+            "$BOARD_REPO/package/24b119-adapters"
+            "$BOARD_REPO/kits"
+        )
+        [[ -n "$ATH12K_INCLUDE" && -d "$ATH12K_INCLUDE" ]] && ADAPTER_INCLUDES+=("$ATH12K_INCLUDE")
+        ADAPTER_ENV+=(
+            "XY_USB_DEVICE_ENABLED=${XY_USB_DEVICE_ENABLED:-1}"
+            "UNIXNU_A830_LATE_ARCHIVE=$GPU_OUT/libAdreno830.late.a"
+            "UNIXNU_A830_RELOCATE_HELPER=$BOARD_REPO/scripts/relocate-data-to-klddata.py"
+            "UNIXNU_A830_INCLUDE_COUNT=${#ADAPTER_INCLUDES[@]}"
+        )
+        for idx in "${!ADAPTER_INCLUDES[@]}"; do
+            ADAPTER_ENV+=("UNIXNU_A830_INCLUDE_${idx}=${ADAPTER_INCLUDES[$idx]}")
+        done
+        ADAPTER_ARGS+=(--qbb-include "$BOARD_REPO/package/qcom-baseband/baseband")
+        [[ -n "$QBT_INCLUDE" && -d "$QBT_INCLUDE" ]] && ADAPTER_ARGS+=(--qbt-include "$QBT_INCLUDE")
+    else
+        ADAPTER_ENV+=("XY_USB_DEVICE_ENABLED=0")
+    fi
+    env "${ADAPTER_ENV[@]}" python3 -B "$BOARD_REPO/package/24b119-adapters/build-adapters.py" "${ADAPTER_ARGS[@]}"
+    [[ -s "$TREE/build/native-legacy-display/libNativeLegacyDisplay.late.a" ]] || \
+        die "Failed to build $TREE/build/native-legacy-display/libNativeLegacyDisplay.late.a"
+
+    echo "=== [6/8] Link XNU 12377 kernel, run two-pass 24B119 prelink (44 components) & build payload ==="
     (
         cd "$UNIXNU_ROOT"
         # Pass --data-ramdisk to `build kernel` first so runtime.bind_seed() binds
         # CONFIG_XNU_OWNER_DATA_VOLUME_UUID to SCRATCH_DATA_IMG, and XY_STORAGE_ARCHIVE
         # replaces the defconfig placeholder path with the freshly built libXuanyuanStorage.a.
+        # --skip-prelink lets scripts/prelink_wave80_24b119.py perform the verified 2-pass
+        # IONetworkingFamily + USB Device prelink cleanly against the patched XnuPrelink kit.
         XY_STORAGE_ARCHIVE="$STORAGE_OUT/libXuanyuanStorage.a" \
         ./unixnu build kernel \
+            --skip-prelink \
             "${UNIXNU_COMMON_ARGS[@]}" \
             --data-ramdisk "$SCRATCH_DATA_IMG"
+    )
+    PRELINK_EXTRA=()
+    [[ -z "$GPU_OUT" ]] && PRELINK_EXTRA+=(--no-usb-device)
+    python3 -B "$BOARD_REPO/scripts/prelink_wave80_24b119.py" \
+        --core "$UNIXNU_ROOT" \
+        --cache "$KERNELCACHE_24B119" \
+        --kernel "$TREE/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf" \
+        --fileset-reference "$FILESET_REF" \
+        --output "$WORK_DIR/kernel/kernel.macho" \
+        "${PRELINK_EXTRA[@]}"
+    (
+        cd "$UNIXNU_ROOT"
         ./unixnu build payload \
             "${UNIXNU_COMMON_ARGS[@]}" \
             "${PAYLOAD_ARGS[@]}"
     )
-    FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
-    [[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
 fi
 
 echo "=== [7/8] Verify FP_ARITH=0 on Wave 80 kernel/storage/baseband objects & patch ADT to 12 GiB ==="

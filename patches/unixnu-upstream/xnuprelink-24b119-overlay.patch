@@ -1,0 +1,526 @@
+diff --git a/fileset_emit.py b/fileset_emit.py
+index a82ddaf..9cdb1a1 100755
+--- a/fileset_emit.py
++++ b/fileset_emit.py
+@@ -672,7 +672,15 @@ def reviewed_sites(inputs, native, collection_slide):
+                 raise ValueError('Reviewed site requires recorded evidence')
+             if entry['native_symbol'] not in names:
+                 raise ValueError(f'Reviewed site names a missing native symbol: {entry["native_symbol"]}')
+-            sites[(int(entry['site'], 16) + collection_slide) & MASK64] = names[entry['native_symbol']]
++            address = names[entry['native_symbol']]
++            if 'native_section' in entry:
++                section = native.section(address)
++                if section is None or [section['segment'], section['name']] != entry['native_section']:
++                    continue
++            addend = entry.get('addend', 0)
++            if not isinstance(addend, int) or isinstance(addend, bool):
++                raise ValueError('Reviewed site addend must be an integer')
++            sites[(int(entry['site'], 16) + collection_slide) & MASK64] = (names[entry['native_symbol']] + addend) & MASK64
+     return sites
+ 
+ 
+@@ -718,6 +726,7 @@ def emit_images(raw, native_data, payload, roots, stub_symbol=None, early_securi
+     emit.rewrite_native_chains()
+     emit.rebuild_linkedit()
+     emit.rewrite_branches()
++    emit.rewrite_t8160_isa()
+     emit.seal_components()
+     emit.patch_entry_header()
+     emit.patch_headers()
+diff --git a/fileset_layout.py b/fileset_layout.py
+index 384818e..e316b1e 100644
+--- a/fileset_layout.py
++++ b/fileset_layout.py
+@@ -238,8 +238,8 @@ class Layout:
+         ordered = sorted((s['va'], s['va'] + s['size']) for s in self.roots.values() if s['size'])
+         if any(a[1] > b[0] for a, b in zip(ordered, ordered[1:])):
+             raise ValueError('Root mappings overlap')
+-        if self.end('__LASTDATA_CONST') > min(b for b, e in self.occupied
+-                                            if self.roots['__DATA_CONST']['va'] <= b < self.roots['__DATA_CONST']['va'] + self.roots['__DATA_CONST']['size']):
++        constants_base = self.roots['__DATA_CONST']['va']
++        if self.end('__LASTDATA_CONST') > constants_base + self.room('__DATA_CONST', constants_base):
+             raise ValueError('Native constants follow retained kext constants')
+ 
+     def describe(self):
+diff --git a/fileset_match.py b/fileset_match.py
+index c3e4206..4e4fb0d 100755
+--- a/fileset_match.py
++++ b/fileset_match.py
+@@ -9,7 +9,7 @@ import json
+ import struct
+ from pathlib import Path
+ 
+-from kc_image import Image, scan
++from kc_image import Image, scan, signed
+ from fileset_shape import checked_shape
+ 
+ EXEC_SEGMENTS = ('__TEXT_EXEC', '__TEXT_BOOT_EXEC', '__KLD', '__LAST')
+@@ -35,6 +35,17 @@ def vtable_slots(side, base):
+     return []  # unterminated, so no proven table extent
+ 
+ 
++def returns_direct_address(code):
++    """Recognize the pure ADRP/ADD return of one object in x0."""
++    if len(code) == 16 and code[:4] == bytes.fromhex('5f2403d5'):  # BTI c
++        code = code[4:]
++    if len(code) != 12:
++        return False
++    page, add, ret = struct.unpack('<3I', code)
++    return (page & 0x9f00001f == 0x90000000 and
++            add & 0xffc003ff == 0x91000000 and ret == 0xd65f03c0)
++
++
+ class Side:
+     """Functions, references and pointer fixups of one kernel."""
+ 
+@@ -57,7 +68,8 @@ class Side:
+                     end = min(end, e)
+             if end - start < 4:
+                 continue
+-            calls, refs, shape = scan(image.read(start, end - start), start)
++            code = image.read(start, end - start)
++            calls, refs, shape = scan(code, start)
+             strings = {}
+             for site, address, _ in refs:
+                 if not self.in_exec(address):
+@@ -72,7 +84,9 @@ class Side:
+                 'strings': strings,
+                 'calls': [(site - start, target) for site, target, _ in calls],
+             }
+-            checked, positions, _, _ = checked_shape(image.read(start, end - start), start)
++            if len(refs) == 1 and returns_direct_address(code):
++                self.functions[start]['returned_address'] = refs[0][1]
++            checked, positions, _, _ = checked_shape(code, start)
+             self.checked_functions[start] = {
+                 'digest': hashlib.md5(array('I', checked)).hexdigest(), 'length': len(checked),
+                 'refs': [(positions[site-start], address) for site,address,_ in refs if site-start in positions],
+@@ -436,6 +450,24 @@ class Matcher:
+                 added += 1
+         return added
+ 
++    def native_tail_matches(self, address, expected):
++        """Check a known implementation, following only plain unconditional tail branches."""
++        if not expected or len(expected) % 4:
++            raise ValueError('Expected complete arm64 instructions in native tail')
++        visited = set()
++        while address in self.native.functions and address not in visited:
++            visited.add(address)
++            size = self.native.functions[address]['end'] - address
++            if size >= len(expected) and self.native.image.read(address, len(expected)) == expected:
++                return True
++            if size != 4 or len(visited) == 16:
++                break
++            word, = struct.unpack('<I', self.native.image.read(address, 4))
++            if word & 0xfc000000 != 0x14000000:
++                break
++            address += signed(word & 0x3ffffff, 26) * 4
++        return False
++
+     def anchor_reviewed(self, inputs):
+         """Load individually reviewed ABI identities for the exactly pinned original image."""
+         added = 0
+@@ -450,8 +482,17 @@ class Matcher:
+                 if hashlib.sha256(self.original.image.read(orig, fn['end'] - orig)).hexdigest() != entry['original_sha256']:
+                     raise ValueError(f'Reviewed function bytes changed: {entry["original"]}')
+                 native = self.native.named_functions.get(entry['native_symbol'])
+-                if native is not None:
+-                    added += self.bind(orig, native, 'reviewed')
++                if native is None:
++                    continue
++                if 'native_tail_arm64' in entry and not self.native_tail_matches(
++                        native, bytes.fromhex(entry['native_tail_arm64'])):
++                    continue
++                required_ref = entry.get('native_ref_symbol')
++                if required_ref is not None and not any(
++                        required_ref in self.native.symbol_names.get(target, ())
++                        for _, target in self.native.functions[native]['refs']):
++                    continue
++                added += self.bind(orig, native, 'reviewed')
+         return added
+ 
+     def reviewed_data(self, inputs, known):
+@@ -775,7 +816,7 @@ class Matcher:
+         votes = defaultdict(set)
+         identified = set()
+         for orig, (native, how) in known.items():
+-            if how not in ('refs', 'vtable-layout', 'vtable-user', 'metaclass-vtable') or not any(name.startswith('__ZTV')
++            if how not in ('refs', 'vtable-layout', 'vtable-user', 'metaclass-vtable', 'reviewed') or not any(name.startswith('__ZTV')
+                                        for name in self.native.symbol_names.get(native, ())):
+                 continue
+             if self.original.image.read(orig, 16) != bytes(16) or self.native.image.read(native, 16) != bytes(16):
+@@ -906,68 +947,86 @@ class Matcher:
+                 added += 1
+         return added
+ 
++    def native_metaclass_getter(self, method):
++        """Return the class and object for its named, direct getter, if present."""
++        address = self.native.functions.get(method, {}).get('returned_address')
++        if address is None:
++            return None
++        objects = self.native.symbol_names.get(address, ())
++        classes = [name[len('__ZNK'):-len('12getMetaClassEv')]
++                   for name in self.native.symbol_names.get(method, ())
++                   if name.startswith('__ZNK') and name.endswith('12getMetaClassEv')]
++        classes = [name for name in classes if f'__ZN{name}10gMetaClassE' in objects]
++        if len(classes) == 1:
++            return classes[0], address
++        return None
++
+     def pair_metaclass_vtables(self, known):
+-        """The class-specific getMetaClass pointer identifies a complete table."""
++        """The class's own getMetaClass entry and complete PAC layout identify its table."""
++        originals = defaultdict(set)
++        for address, function in self.original.functions.items():
++            original_meta = function.get('returned_address')
++            native_meta = known.get(original_meta, (None,))[0]
++            if native_meta is not None:
++                originals[native_meta].add(address)
+         uses = defaultdict(set)
+-        for site,pointer in self.original.fixups.items():
+-            if pointer[1:3] == (1,0) and self.original.in_mapped(site):
++        for site, pointer in self.original.fixups.items():
++            if pointer[1:3] == (1, 0) and self.original.in_mapped(site):
+                 uses[pointer[0]].add(site)
+-        added = 0
+-        for native,names in self.native.symbol_names.items():
+-            table_names = [name[5:] for name in names if name.startswith('__ZTV')]
++        votes = defaultdict(set)
++        for native, names in self.native.symbol_names.items():
++            table_names = {name[5:] for name in names if name.startswith('__ZTV')}
+             if not table_names:
+                 continue
+-            right = vtable_slots(self.native,native)
+-            for index,pointer in enumerate(right):
+-                method = pointer[0]
+-                if not any('12getMetaClassEv' in name and any(cls in name for cls in table_names)
+-                           for name in self.native.symbol_names.get(method,())):
++            right = vtable_slots(self.native, native)
++            candidates = set()
++            for index, pointer in enumerate(right):
++                getter = self.native_metaclass_getter(pointer[0])
++                if getter is None or getter[0] not in table_names:
+                     continue
+-                originals = [o for o,n in self.pairs.items() if n == method and
+-                             self.how[o] in ('reference-shape','shape','vtable','reviewed','metaclass-getter')]
+-                for orig_method in originals:
+-                    left_fn,right_fn = self.original.functions[orig_method],self.native.functions[method]
+-                    if left_fn['digest'] != right_fn['digest'] or len(left_fn['refs']) != 1 or len(right_fn['refs']) != 1:
+-                        continue
+-                    original_meta,native_meta = left_fn['refs'][0][1],right_fn['refs'][0][1]
+-                    if known.get(original_meta,(None,))[0] != native_meta:
+-                        continue
+-                    if not any('10gMetaClassE' in name and any(cls in name for cls in table_names)
+-                               for name in self.native.symbol_names.get(native_meta,())):
+-                        continue
+-                    for site in uses[orig_method]:
+-                        orig = site-16-index*8
+-                        if orig in known:
+-                            continue
++                for method in originals.get(getter[1], ()):
++                    for site in uses.get(method, ()):
++                        address = site - 16 - index * 8
+                         try:
+-                            if self.original.image.read(orig,16) != bytes(16):
++                            if self.original.image.read(address, 16) != bytes(16):
+                                 continue
+                         except ValueError:
+                             continue
+-                        left = vtable_slots(self.original,orig)
+-                        if len(left) == len(right) and all(a[1:] == b[1:] for a,b in zip(left,right)):
+-                            known[orig] = (native,'metaclass-vtable');added += 1
++                        left = vtable_slots(self.original, address)
++                        if len(left) == len(right) and all(a[1:] == b[1:] for a, b in zip(left, right)):
++                            candidates.add(address)
++            if len(candidates) == 1:
++                votes[next(iter(candidates))].add(native)
++        added = 0
++        for address, targets in votes.items():
++            if len(targets) != 1:
++                continue
++            native = next(iter(targets))
++            previous = known.get(address)
++            if previous is None or previous == (native, 'reference-data'):
++                # A name transferred from the release reference is not enough
++                # to bind methods. Upgrade it only with this table's own proof.
++                known[address] = (native, 'metaclass-vtable')
++                added += 1
+         return added
+ 
+     def pair_metaclass_getters(self, known):
+-        """Identify getMetaClass by its sole known metaobject and exact code shape."""
++        """Identify a direct getter through its known class object, with or without entry BTI."""
+         getters = defaultdict(set)
+-        for n,fn in self.native.functions.items():
+-            if fn['calls'] or len(fn['refs']) != 1:
+-                continue
+-            names = [name for name in self.native.symbol_names.get(n,()) if name.endswith('12getMetaClassEv')]
+-            address = fn['refs'][0][1]
+-            if not names or not any(name.endswith('10gMetaClassE') for name in self.native.symbol_names.get(address,())):
++        for native, fn in self.native.functions.items():
++            if 'returned_address' not in fn:
+                 continue
+-            getters[address,fn['digest'],fn['length']].add(n)
++            getter = self.native_metaclass_getter(native)
++            if getter is not None:
++                getters[getter[1]].add(native)
+         added = 0
+-        for o,fn in self.original.functions.items():
+-            if o in self.pairs or fn['calls'] or len(fn['refs']) != 1:
++        for original, fn in self.original.functions.items():
++            if original in self.pairs or 'returned_address' not in fn:
+                 continue
+-            target = known.get(fn['refs'][0][1],(None,))[0]
+-            candidates = getters.get((target,fn['digest'],fn['length']),())
++            target = known.get(fn['returned_address'], (None,))[0]
++            candidates = getters.get(target, ())
+             if len(candidates) == 1:
+-                added += self.bind(o,next(iter(candidates)),'metaclass-getter')
++                added += self.bind(original, next(iter(candidates)), 'metaclass-getter')
+         return added
+ 
+     def report(self, data):
+diff --git a/fileset_segmented.py b/fileset_segmented.py
+index 00ae54b..a0c1192 100644
+--- a/fileset_segmented.py
++++ b/fileset_segmented.py
+@@ -8,7 +8,7 @@ from fileset_emit import (Emit, ChainReader, decode, chain_word, PAGE, MASK64,
+                           LC_SEGMENT_64, LC_SYMTAB, LC_DYLD_CHAINED_FIXUPS,
+                           LC_FILESET_ENTRY, LC_UNIXTHREAD, MH_DYLIB_IN_CACHE)
+ from fileset_layout import Layout, relocate_native, relocate_original_stubs, encode_uleb, align
+-from kc_image import Image, scan, signed
++from kc_image import normalize_t8160_insn, Image, scan, signed
+ from fileset_emit import inline_data_ranges, inside
+ 
+ 
+@@ -301,6 +301,36 @@ class SegmentedEmit(Emit):
+         self.data[seal_at:seal_at+32] = digest
+         self.report['corecrypto_hmac_sha256'] = digest.hex()
+ 
++    def rewrite_t8160_isa(self):
++        """Rewrite retained T8160 ARMv9.5-A PAuth_LR & CPA instructions to SM8750-compatible arm64e.
++
++        Must run after branch rebinding and before seal_components() so corecrypto verifies
++        against the original untouched cache and then reseals over the rewritten bytes.
++        """
++        counts = {'pauth_lr': 0, 'cpa': 0, 'subtypes': 0}
++        for name, (_, entry_at) in self.cache.entries.items():
++            if name == 'com.apple.kernel' or (self.closure is not None and name not in self.closure):
++                continue
++            # Normalize per-kext Mach-O header cpusubtype 0x..0c (ARM64e_X1) -> 0x..02 (ARM64E)
++            sub, = struct.unpack_from('<I', self.data, entry_at + 8)
++            if (sub & 0xffffff) == 12:
++                struct.pack_into('<I', self.data, entry_at + 8, (sub & 0xff000000) | 2)
++                counts['subtypes'] += 1
++            sections = Image(self.cache.data, entry_at).sections
++            for sec in sections:
++                if sec['segment'] == '__TEXT_EXEC' and sec['size'] > 0:
++                    at = self.cache.offset(sec['va'], sec['size'])
++                    for off in range(at, at + sec['size'] - 3, 4):
++                        w, = struct.unpack_from('<I', self.data, off)
++                        nw = normalize_t8160_insn(w)
++                        if nw != w:
++                            struct.pack_into('<I', self.data, off, nw)
++                            if (w & 0xffe0e000) in (0x9a002000, 0xda002000) or (w & 0xffe00000) == 0x9b600000:
++                                counts['cpa'] += 1
++                            else:
++                                counts['pauth_lr'] += 1
++        self.report['t8160_isa_rewrites'] = counts
++
+     def seal_components(self):
+         """Reseal original components whose FIPS HMAC covers __TEXT_EXEC,__text that branch rebinding changed.
+ 
+@@ -379,5 +409,8 @@ class SegmentedEmit(Emit):
+             raise ValueError('Root commands exceed header mapping')
+         self.data[32:limit] = payload + bytes(limit-32-len(payload))
+         struct.pack_into('<II', self.data, 16, len(rebuilt), len(payload))
++        top_sub, = struct.unpack_from('<I', self.data, 8)
++        if (top_sub & 0xffffff) == 12:
++            struct.pack_into('<I', self.data, 8, (top_sub & 0xff000000) | 2)
+         self.report['native_base'] = hex(self.layout.placements['__TEXT'])
+         self.report['native_fileoff'] = hex(self.fileoff)
+diff --git a/kc_image.py b/kc_image.py
+index 1407d8e..21bd3f0 100644
+--- a/kc_image.py
++++ b/kc_image.py
+@@ -174,6 +174,41 @@ class Image:
+         return result
+ 
+ 
++def normalize_t8160_insn(word):
++    """Rewrite ARMv9.5-A T8160 PAuth_LR and CPA instructions 1-to-1 to ARMv8.7 arm64e."""
++    if word == 0xdac1a7fe:  # pacibsppc -> pacibsp
++        return 0xd503237f
++    if word == 0xdac1a3fe:  # paciasppc -> paciasp
++        return 0xd503233f
++    if (word & 0xffe0001f) == 0x5520001f:  # retabsppc #imm -> retab
++        return 0xd65f0fff
++    if (word & 0xffe0001f) == 0x5500001f:  # retaasppc #imm -> retaa
++        return 0xd65f0bff
++    if (word & 0xffe0001f) == 0xf3a0001f:  # autibsppc #imm -> autibsp
++        return 0xd50323ff
++    if (word & 0xffe0001f) == 0xf380001f:  # autiasppc #imm -> autiasp
++        return 0xd50323bf
++    if (word & 0xffe0e000) == 0x9a002000:  # addpt Xd, Xn, Xm, lsl #imm3
++        imm3 = (word >> 10) & 7
++        rd, rn = word & 31, (word >> 5) & 31
++        if rd == 31 or rn == 31:
++            if imm3 <= 4:
++                return (word & 0x001f1fff) | 0x8b206000  # add Xd|SP, Xn|SP, Xm, uxtx #imm3
++            return word  # leave rare SP+imm3>4 for EL1 UNDEF emulator
++        return (word & 0x001f1fff) | 0x8b000000  # add Xd, Xn, Xm, lsl #imm3
++    if (word & 0xffe0e000) == 0xda002000:  # subpt Xd, Xn, Xm, lsl #imm3
++        imm3 = (word >> 10) & 7
++        rd, rn = word & 31, (word >> 5) & 31
++        if rd == 31 or rn == 31:
++            if imm3 <= 4:
++                return (word & 0x001f1fff) | 0xcb206000  # sub Xd|SP, Xn|SP, Xm, uxtx #imm3
++            return word
++        return (word & 0x001f1fff) | 0xcb000000  # sub Xd, Xn, Xm, lsl #imm3
++    if (word & 0xffe00000) == 0x9b600000:  # maddpt / msubpt -> madd / msub
++        return word & ~0x00600000
++    return word
++
++
+ def signed(value, bits):
+     return value - (1 << bits) if value & (1 << (bits - 1)) else value
+ 
+@@ -221,7 +256,7 @@ def scan(code, pc, with_origins=False):
+             # encodings without pretending to perform full register analysis.
+             pages.pop(word & 31, None)
+             continue
+-        shape.append(word)
++        shape.append(normalize_t8160_insn(word))
+         # Never carry a guessed register value through a clobber or control
+         # flow merge. Only the recognized straight-line operations above keep
+         # page provenance; an unknown instruction terminates that evidence.
+diff --git a/test_fileset_layout.py b/test_fileset_layout.py
+index 79f137c..449cf18 100644
+--- a/test_fileset_layout.py
++++ b/test_fileset_layout.py
+@@ -147,6 +147,18 @@ class TextPlacementTests(unittest.TestCase):
+         self.place(layout)
+         self.assertEqual(layout.span('__TEXT'), 0x1dc000)
+ 
++    def test_constants_layout_accepts_closure_without_retained_constants(self):
++        layout = Layout.__new__(Layout)
++        layout.native = SimpleNamespace(segments=[
++            dict(name='__DATA_CONST', size=0x4000),
++            dict(name='__LASTDATA_CONST', size=0x4000),
++        ])
++        layout.roots = {'__DATA_CONST': dict(va=0x10000, size=0x10000)}
++        layout.placements = {'__DATA_CONST': 0x10000, '__LASTDATA_CONST': 0x14000}
++        layout.mapped = {}
++        layout.occupied = [(0x20000, 0x24000)]
++        layout.validate()
++
+     def test_sections_past_the_free_run_are_refused(self):
+         layout = self.layout(section_end=0x1db800, next_kext=0x1db750)
+         layout.roots['__PRELINK_TEXT']['size'] = 0x200000   # nothing free after the retained kext
+diff --git a/test_fileset_match.py b/test_fileset_match.py
+index 281e52f..16d70b7 100644
+--- a/test_fileset_match.py
++++ b/test_fileset_match.py
+@@ -1,8 +1,9 @@
+ """Require table identity and the full PAC layout before matching virtual methods."""
++import hashlib
+ from types import SimpleNamespace
+ import unittest
+ 
+-from fileset_match import Matcher
++from fileset_match import Matcher, returns_direct_address
+ 
+ 
+ def side(base, targets, diversities, *, extra=()):
+@@ -137,20 +138,50 @@ class MetaclassIdentityTests(unittest.TestCase):
+     def make_matcher(self):
+         a = side(0x1000,[0x9000,0x9010],[5,6])
+         b = side(0x2000,[0xa000,0xa010],[5,6])
+-        a.functions = {0x9010: {'digest':'getter','refs':[(8,0x3000)]}}
+-        b.functions = {0xa010: {'digest':'getter','refs':[(8,0x4000)]}}
++        a.functions = {0x9010: {'returned_address': 0x3000}}
++        b.functions = {0xa010: {'returned_address': 0x4000}}
+         b.symbol_names.update({0xa010:['__ZNK7Example12getMetaClassEv'],
+                                0x4000:['__ZN7Example10gMetaClassE']})
+         matcher = Matcher(a,b)
+         matcher.bind(0x9010,0xa010,'reference-shape')
+         return matcher
+ 
++    def test_bti_does_not_prevent_recognizing_direct_class_getter(self):
++        getter = bytes.fromhex('0000009000000091c0035fd6')
++        self.assertTrue(returns_direct_address(getter))
++        self.assertTrue(returns_direct_address(bytes.fromhex('5f2403d5') + getter))
++        self.assertFalse(returns_direct_address(bytes.fromhex('1f2003d5') + getter))
++        self.assertFalse(returns_direct_address(bytes.fromhex('00000090000440f9c0035fd6')))
++
++    def test_direct_getter_requires_the_named_class_object(self):
++        matcher = self.make_matcher()
++        matcher.pairs.clear()
++        matcher.reverse.clear()
++        matcher.how.clear()
++        matcher.native.symbol_names[0x4000] = ['__ZN7Another10gMetaClassE']
++        known = {0x3000: (0x4000, 'refs')}
++        self.assertEqual(matcher.pair_metaclass_getters(known), 0)
++        matcher.native.symbol_names[0x4000] = ['__ZN7Example10gMetaClassE']
++        self.assertEqual(matcher.pair_metaclass_getters(known), 1)
++        self.assertEqual(matcher.pair_metaclass_vtables(known), 1)
++
+     def test_class_specific_getter_identifies_table_without_generic_method_anchors(self):
+         matcher = self.make_matcher()
+         known = {0x3000:(0x4000,'refs')}
+         self.assertEqual(matcher.pair_metaclass_vtables(known),1)
+         self.assertEqual(known[0x1000],(0x2000,'metaclass-vtable'))
+ 
++    def test_reference_table_is_upgraded_only_if_the_class_and_pac_agree(self):
++        matcher = self.make_matcher()
++        known = {0x3000: (0x4000, 'refs'), 0x1000: (0x2000, 'reference-data')}
++        matcher.native.fixups[0x2010] = (0xa000, 1, 0, 7, 1)
++        self.assertEqual(matcher.pair_metaclass_vtables(known), 0)
++        self.assertEqual(matcher.anchor_vtables(known), 0)
++        matcher.native.fixups[0x2010] = (0xa000, 1, 0, 5, 1)
++        self.assertEqual(matcher.pair_metaclass_vtables(known), 1)
++        self.assertEqual(matcher.anchor_vtables(known), 1)
++        self.assertEqual(matcher.pairs[0x9000], 0xa000)
++
+     def test_getter_requires_matching_metaobject_and_complete_pac_layout(self):
+         matcher = self.make_matcher()
+         self.assertEqual(matcher.pair_metaclass_vtables({0x3000:(0x4010,'refs')}),0)
+@@ -164,3 +195,39 @@ class MetaclassIdentityTests(unittest.TestCase):
+         self.assertEqual(matcher.pairs[0x9000],0xa000)
+         self.assertNotIn(0xb000,matcher.reverse)
+         self.assertEqual(matcher.conflicts[-1]['kind'],'vtable-correction')
++
++
++class ReviewedReferenceTests(unittest.TestCase):
++    def test_native_data_requirement_excludes_noop_and_other_data(self):
++        original_code = bytes.fromhex('c0035fd6')
++        entry = {'original': '0x1000', 'native_symbol': '_set_state',
++                 'original_sha256': hashlib.sha256(original_code).hexdigest(),
++                 'native_ref_symbol': '_state', 'evidence': 'State setter targets the named storage.'}
++        original = SimpleNamespace(functions={0x1000: {'end': 0x1004}},
++                                   image=SimpleNamespace(read=lambda _addr, _size: original_code))
++        for refs, expected in (([], 0), ([(4, 0x3100)], 0), ([(4, 0x3000)], 1)):
++            with self.subTest(refs=refs):
++                native = SimpleNamespace(functions={0x2000: {'refs': refs}},
++                                         named_functions={'_set_state': 0x2000},
++                                         symbol_names={0x3000: ['_state'], 0x3100: ['_other']})
++                matcher = Matcher(original, native)
++                matcher.reviewed_records = lambda _inputs: [{'functions': [entry]}]
++                self.assertEqual(matcher.anchor_reviewed({}), expected)
++
++
++class ReviewedTailTests(unittest.TestCase):
++    def test_requires_the_sentinel_body_behind_a_plain_tail_branch(self):
++        sentinel = bytes.fromhex('08008092080000f9c0035fd6')
++        blocks = {0x1000: bytes.fromhex('04000014'), 0x1010: sentinel}
++        native = SimpleNamespace(
++            functions={address: {'end': address + len(body)} for address, body in blocks.items()},
++            image=SimpleNamespace(read=lambda address, length: blocks[address][:length]),
++        )
++        matcher = Matcher(None, native)
++        self.assertTrue(matcher.native_tail_matches(0x1000, sentinel))
++        blocks[0x1000] = bytes.fromhex('04000094')
++        self.assertFalse(matcher.native_tail_matches(0x1000, sentinel))
++        blocks[0x1000] = bytes.fromhex('04000014')
++        blocks[0x1010] = bytes.fromhex('c0035fd6')
++        native.functions[0x1010]['end'] = 0x1014
++        self.assertFalse(matcher.native_tail_matches(0x1000, sentinel))
