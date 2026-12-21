@@ -30,9 +30,17 @@ extra_args = ["--fileset-reference", "build/xnu/fileset-reference/mach.release.b
 source = "device:dts/xuanyuan.dts"
 include_dirs = ["soc:dts"]
 
+[payload]
+text_fixups = [
+  "dyld_shared_cache_arm64e_x1.38,23eb99c,68008052,28008052",
+]
+
 [payload.adt]
-owned_memory_size = "0x300000000"
+# UniXNU devicetree.py caps initial owned_memory_size at 8 GiB (0x200000000);
+# scripts/patch_adt_wave80.py upgrades /chosen/darwinboot-memory-size to 12 GiB (0x300000000).
+owned_memory_size = "0x200000000"
 chip_id = "8160"
+loader_inputs = true
 packed_data_ramdisk = true
 
 [ipsw]
@@ -49,6 +57,16 @@ target-sub-type = "V64sAP"
 
 [adt.chosen.u32]
 board-id = 18
+kernel-ctrr-to-be-enabled = 0
+
+[adt.defaults.u32]
+vmm-present = 1
+"kern.maxvnodes" = 78848
+sleep-disabled = 1
+
+[adt.chosen.bytes]
+# Locally administered IEEE 802 placeholder MAC (zero real device PII; override locally via WIFI_MAC_ADDR)
+mac-address-wifi0 = "020000000001"
 
 [adt.product.string]
 model = "V64sAP"
@@ -64,9 +82,27 @@ artwork-display-gamut = "P3"
 artwork-device-subtype = 2868
 artwork-scale-factor = 3
 thin-bezel = 1
+builtin-mics = 4
 
 [adt.product.bytes]
 display-corner-radius = "3e00000001000000"
+
+# iOS 27.2 (24B119 / iPhone19,7) /product/audio capability contract
+[adt.product.audio.u32]
+acoustic-id = 8028
+enabledChannels = 15
+historyChannels = 15
+mach-time-audio-alignment = 0
+mach-time-audio-max-drift = 100
+stereo-sound-recording = 1
+supportedChannels = 15
+supports-always-listening = 1
+supports-audio-mix = 1
+supports-auto-mic-mode = 1
+supports-barge-in = 1
+supports-spatial-audio-capture = 1
+voiceTriggerChannels = 8
+wireless-splitter = 1
 
 [adt.buttons.string]
 compatible = "buttons"

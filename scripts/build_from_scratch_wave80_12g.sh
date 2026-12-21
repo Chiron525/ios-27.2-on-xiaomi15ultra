@@ -22,6 +22,8 @@
 #   SCRATCH_DATA_IMG=<path>  Optional local scratch-data.img (24B119 volatile APFS seed)
 #   WDT_SECONDS=840          Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
+#   UNIQUE_CHIP_ID=<hex64>   Optional 64-bit hex unique-chip-id for ADT /chosen (default: random local seed)
+#   WIFI_MAC_ADDR=<hex12>    Optional 6-byte locally administered Wi-Fi MAC (default: 02:00:00:00:00:01)
 #   GPU_FW_DIR=<dir>         Optional dir with user-extracted gen80000_{gmu.bin,sqe.fw,aqe.fw,zap.mbn}
 #                            to also build full libAdreno830.late.a (zero runtime.dtb required!)
 #   IPSW_DMGS=<dir>          Optional 24B119 IPSW DMG dir to also build userland baseband runtime
@@ -38,8 +40,15 @@ DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
 WDT_SECONDS="${WDT_SECONDS:-840}"
 SKIP_OVERLAY="${SKIP_OVERLAY:-0}"
+UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-}"
+WIFI_MAC_ADDR="${WIFI_MAC_ADDR:-}"
 GPU_FW_DIR="${GPU_FW_DIR:-}"
 IPSW_DMGS="${IPSW_DMGS:-}"
+
+if [[ -z "$UNIQUE_CHIP_ID" ]]; then
+    # Generate a local non-zero 64-bit platform seed if the builder did not pass one.
+    UNIQUE_CHIP_ID="$(python3 -c 'import secrets; print(f"{secrets.randbits(64) or 1:016x}")')"
+fi
 
 OS_UUID="0A1F8F3F-D848-49EA-9F0B-FA37655CF95E"
 SYSTEMOS_UUID="2355BF5E-12D4-4AAF-8324-F90F97E0E1D4"
@@ -67,7 +76,7 @@ need_cmd mcopy
 
 mkdir -p -- "$OUT_DIR"
 
-echo "=== [1/7] Apply 24B119 host overlay, OS profile, policies & Wave 80 display onto UniXNU ==="
+echo "=== [1/8] Apply 24B119 host overlay, OS profile, policies & Wave 80 display onto UniXNU ==="
 if [[ "$SKIP_OVERLAY" != "1" ]]; then
     if git -C "$UNIXNU_ROOT" apply --check "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch" 2>/dev/null; then
         git -C "$UNIXNU_ROOT" apply "$BOARD_REPO/patches/unixnu-upstream/unixnu-24b119-host-overlay.patch"
@@ -90,7 +99,7 @@ cp -f "$BOARD_REPO/scripts/data/ioaccelerator-base-abi-24B119.json" "$UNIXNU_ROO
 cp -f "$BOARD_REPO/kits/XnuPrelink/fixtures/fileset-24B119-symbols.json" "$UNIXNU_ROOT/kits/XnuPrelink/fixtures/"
 cp -f "$BOARD_REPO/package/display/NativeLegacyDisplay.cpp" "$UNIXNU_ROOT/drivers/GopFramebuffer/NativeLegacyDisplay.cpp"
 
-echo "=== [2/7] Configure & fetch UniXNU unified tree using repo-local soc/sm8750 ==="
+echo "=== [2/8] Configure & fetch UniXNU unified tree using repo-local soc/sm8750 ==="
 (
     cd "$UNIXNU_ROOT"
     ./unixnu defconfig xuanyuan_ipados27_defconfig \
@@ -104,7 +113,7 @@ echo "=== [2/7] Configure & fetch UniXNU unified tree using repo-local soc/sm875
 TREE="${UNIXNU_TREE:-$UNIXNU_ROOT/out/xuanyuan/ios-27.2-24B119/xuanyuan_ipados27/tree}"
 [[ -d "$TREE" ]] || die "Unified UniXNU build tree not found at $TREE (override with UNIXNU_TREE=...)"
 
-echo "=== [3/7] Verify or generate device-private VROOTKEY anchor (trusted-key.bin) ==="
+echo "=== [3/8] Verify or generate device-private VROOTKEY anchor (trusted-key.bin) ==="
 if [[ ! -f "$POLICY_DIR/OS/trusted-key.bin" || ! -f "$POLICY_DIR/SystemOS/trusted-key.bin" ]]; then
     if [[ -n "${OS_RAW_IMG:-}" && -n "${SYSTEMOS_RAW_IMG:-}" ]]; then
         mkdir -p -- "$POLICY_DIR"
@@ -141,7 +150,8 @@ echo "=== [4/8] Build XNU 12377 + fileset-reference (resolves 70 prelink targets
     # (board.toml also registers build-fileset-release-reference.py in [kernel] archives).
     ./unixnu build payload \
         -D "$BOARD_REPO" \
-        --local-module "sm8750=$BOARD_REPO/soc/sm8750"
+        --local-module "sm8750=$BOARD_REPO/soc/sm8750" \
+        --unique-chip-id "$UNIQUE_CHIP_ID"
 )
 FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
 if [[ ! -f "$FILESET_REF" && -f "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" ]]; then
@@ -248,7 +258,7 @@ done
 
 # Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs)
 cp -f "$STAGE_DIR/kernel.macho.adt" "$STAGE_DIR/kernel.macho.adt.boot146.orig"
-PYTHONPATH="$BOARD_REPO/scripts" python3 -B "$BOARD_REPO/scripts/patch_adt_wave80.py" "$STAGE_DIR/kernel.macho.adt"
+WIFI_MAC_ADDR="$WIFI_MAC_ADDR" PYTHONPATH="$BOARD_REPO/scripts" python3 -B "$BOARD_REPO/scripts/patch_adt_wave80.py" "$STAGE_DIR/kernel.macho.adt"
 rm -f "$STAGE_DIR/kernel.macho.adt.boot146.orig"
 
 # Build or import 16 GiB Drivers/DarwinBoot.efi

@@ -15,6 +15,13 @@ MEMORY_SIZE = 0x300000000
 MEMORY_PROPERTY = "darwinboot-memory-size"
 MEMORY_VALUE = struct.pack("<Q", MEMORY_SIZE)
 ONE = struct.pack("<I", 1)
+MACHINE_TIMEOUTS = (
+    ("name", b"machine-timeouts\0"),
+    ("interrupt-masked", struct.pack("<Q", 0xEE6B2800)),
+    ("interrupt-masked-b", struct.pack("<Q", 0xEE6B2800)),
+    ("sched-preemption", struct.pack("<Q", 0x37E11D600)),
+    ("sched-preemption-b", struct.pack("<Q", 0x37E11D600)),
+)
 
 
 def load_tools():
@@ -54,6 +61,9 @@ def set_darwinboot_memory_size(data: bytes, tools) -> bytes:
     if len(previous) != len(MEMORY_VALUE):
         raise ValueError(f"Expected an eight-byte /chosen/{MEMORY_PROPERTY} property")
     chosen.props[index] = (name, raw_length, MEMORY_VALUE)
+    if child_at(root, "/machine-timeouts", tools, required=False) is None:
+        mt_props = [tools["make_prop"](k, v) for k, v in MACHINE_TIMEOUTS]
+        root.children.append(tools["AdtNode"](mt_props, []))
     return encode_adt(root, tools)
 
 

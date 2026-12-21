@@ -19,9 +19,29 @@
     #size-cells = <2>;
 
     /*
+     * Export the WCN7880 Wi-Fi and Ganges Bluetooth nodes before launchd
+     * evaluates wifid/bluetoothd device-tree conditions (UniXNU-xuanyuan 32e43d6).
+     */
+    wlan {
+        device_type = "wlan";
+        compatible = "qcom,wcn7880";
+        unixnu,adt-name = "wlan";
+        status = "okay";
+    };
+
+    bluetooth {
+        device_type = "bluetooth";
+        compatible = "xiaomi,xuanyuan-bluetooth";
+        unixnu,adt-name = "bluetooth";
+        transport-encoding = <1>;
+        transport-speed = <3200000>;
+        status = "okay";
+    };
+
+    /*
      * The stock FDT and UEFI agree on a contiguous high DRAM range formed by
      * the 5 GiB and 8 GiB banks at 0x8c0000000 and 0xa00000000. DarwinBoot
-     * requests 8 GiB within this range and chooses its aligned start.
+     * requests 8 GiB initially (upgraded to 12 GiB by Wave 80 patch_adt_wave80.py).
      */
     memory@8c0000000 {
         device_type = "memory";
@@ -58,14 +78,14 @@
     status = "okay";
 };
 
-/* The SoC DTSI ships every core disabled; the board enables all eight. */
-&cpu0 { status = "okay"; };
-&cpu1 { status = "okay"; };
-&cpu2 { status = "okay"; };
-&cpu3 { status = "okay"; };
-&cpu4 { status = "okay"; };
-&cpu5 { status = "okay"; };
-&cpu6 { status = "okay"; };
-&cpu7 { status = "okay"; };
+/* The SoC DTSI ships every core disabled; the board enables all eight (SM8750 6E + 2P topology). */
+&cpu0 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu1 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu2 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu3 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu4 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu5 { status = "okay"; unixnu,cluster-type = "E"; };
+&cpu6 { status = "okay"; unixnu,cluster-type = "P"; };
+&cpu7 { status = "okay"; unixnu,cluster-type = "P"; };
 
 

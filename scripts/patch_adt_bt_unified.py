@@ -20,6 +20,25 @@ BT_PROPERTIES = {
     "transport-encoding": struct.pack("<I", 1),
     "transport-speed": struct.pack("<I", 3200000),
 }
+DEFAULT_WIFI_MAC = bytes.fromhex("020000000001")
+WLAN_REQUIRED_STRINGS = {
+    "device_type": b"wlan\0",
+    "compatible": b"qcom,wcn7880\0",
+    "status": b"okay\0",
+}
+
+
+def resolve_wifi_mac(chosen_props: dict, wlan_props: dict) -> bytes:
+    env_mac = os.environ.get("WIFI_MAC_ADDR", "").strip()
+    if env_mac:
+        cleaned = env_mac.replace(":", "").replace("-", "")
+        if len(cleaned) != 12:
+            raise ValueError(f"WIFI_MAC_ADDR must be 6 hex bytes, got {env_mac!r}")
+        return bytes.fromhex(cleaned)
+    for cand in (wlan_props.get("local-mac-address"), chosen_props.get("mac-address-wifi0")):
+        if cand and len(cand) == 6:
+            return cand
+    return DEFAULT_WIFI_MAC
 
 
 def write_adt(path: Path, data: bytes, mode: int, *, backup: bool = False) -> None:
@@ -67,12 +86,32 @@ def patch_adt(data: bytes) -> bytes:
 
     root = decode(data)
     chosen = root.children[child_index(root, "chosen")]
-    if "text-fixups" not in prop_dict(chosen) and child_index(chosen, "text-fixups", required=False) is None:
+    chosen_props = prop_dict(chosen)
+    if "text-fixups" not in chosen_props and child_index(chosen, "text-fixups", required=False) is None:
         raise ValueError("Missing /chosen/text-fixups")
     product = root.children[child_index(root, "product")]
     child_index(product, "audio")
     arm_io = root.children[child_index(root, "arm-io")]
-    child_index(arm_io, "wlan")
+    wlan = arm_io.children[child_index(arm_io, "wlan")]
+    wlan_props = prop_dict(wlan)
+    wifi_mac = resolve_wifi_mac(chosen_props, wlan_props)
+
+    def ensure_prop(node, key: str, value: bytes) -> None:
+        raw_key = key.encode("ascii")
+        prop = tools["make_prop"](key, value)
+        for idx, existing in enumerate(node.props):
+            if existing[0].split(b"\0", 1)[0] == raw_key:
+                node.props[idx] = prop
+                return
+        node.props.append(prop)
+
+    for k, v in WLAN_REQUIRED_STRINGS.items():
+        if k not in wlan_props:
+            ensure_prop(wlan, k, v)
+    if "local-mac-address" not in wlan_props or os.environ.get("WIFI_MAC_ADDR"):
+        ensure_prop(wlan, "local-mac-address", wifi_mac)
+    if "mac-address-wifi0" not in chosen_props or os.environ.get("WIFI_MAC_ADDR"):
+        ensure_prop(chosen, "mac-address-wifi0", wifi_mac)
 
     index = child_index(arm_io, "bluetooth", required=False)
     bluetooth = tools["AdtNode"]([], []) if index is None else arm_io.children.pop(index)
