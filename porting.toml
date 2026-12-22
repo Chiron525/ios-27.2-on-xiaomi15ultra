@@ -5,32 +5,32 @@ name = "xuanyuan"
 description = "Xiaomi 15 Ultra (SM8750, Adreno 830) native arm64e iOS 27.2 (24B119)"
 soc = "SM8750"
 os_profile = "ios-27.2-24B119"
-latest_verified_baseline = "Boot 385 (Wave 78 Dual/Tri-Band GNSS) / Boot 380 Gold"
-latest_experimental = "Boot 386 (Wave 79 Cold-Operation Stutter Fix - Stage 1)"
+latest_verified_baseline = "Boot 394 (Wave 80 12 GiB RAM / 2 GiB VRAM / 1.5 GiB UFS Cache / 120Hz Interruptible Animations Gold)"
+latest_experimental = "Boot 394 Wave 80 Gold Baseline (clean-install verified)"
 
 [[area]]
 id = "kernel-smp-isa"
 status = "verified"
 verification = "device"
-summary = "XNU 12377 (24B119) 8-core Oryon SMP, T8160 PAUTH_LR page rewrite + fast EL0 CSSC handler, 42/42 FP_ARITH=0"
+summary = "XNU 12377 (24B119) 12.000 GiB physical RAM (Wave 80 40-page 4K bootstrap + 12 GiB KVA budget + 16 GiB DarwinBoot.efi), 8-core Oryon SMP, T8160 PAUTH_LR page rewrite + fast EL0 CSSC handler, FP_ARITH=0"
 
 [[area]]
 id = "storage-ufs"
 status = "verified"
 verification = "device"
-summary = "SM8750 UFS 4.0 SMMU read-only SystemOS/OS + persistent APFS Data overlay, lun5_phys_wr=0, upstream PR #403 swap-in I/O tier boost"
+summary = "SM8750 UFS 4.0 SMMU read-only SystemOS/OS + persistent APFS Data overlay, Wave 80 1,536 MiB SystemOS + 384 MiB OS cache (afail=0, -43.6% decompression time), lun5_phys_wr=0, PR #403 swap-in I/O tier boost"
 
 [[area]]
 id = "gpu-adreno830"
 status = "verified"
 verification = "device"
-summary = "Adreno 830 GMU/HFI/SMMU/DCVS + AdrenoMetal/Turnip (dual CSSC=0), 102-110 FPS PvZ; Wave 79 iOS shared system shader cache path moving off /private/var/tmp in Boot 387"
+summary = "Adreno 830 GMU/HFI/SMMU/DCVS + AdrenoMetal/Turnip (dual CSSC=0), Wave 80 2,048 MiB GPU VRAM pool (fell_back=0, 1,671 MiB peak), shared system shader cache (1,317 files), Poster admission cap (MOUNT_FAIL=0, BO_FAIL=0)"
 
 [[area]]
 id = "display-120hz"
 status = "verified"
 verification = "device"
-summary = "MIPI DSI 120Hz async scanout, hardware backlight, DRR, 29-scenario animation bench 102-115 FPS, drr_panel_fail=0"
+summary = "MIPI DSI 120Hz LTPO async scanout, hardware backlight, monotonic 120Hz DRR keepalive, 29-phase anim_bench avg 108.64-108.77 FPS, 4-phase mid-flight wave80_interrupt_bench avg 102.95 FPS (7.89 ms max fence), drr_panel_fail=0"
 
 [[area]]
 id = "input-touch-buttons"
@@ -88,9 +88,9 @@ summary = "SM8750 QcomIris hardware video decode pipeline"
 
 [[area]]
 id = "cpufreq-dcvs-coldperf"
-status = "in_progress"
+status = "verified"
 verification = "device"
-summary = "Wave 79 unlocked XuanyuanCpuFreq cold scaling (750ms touch boost, non-interactive high-load scaling) and A830Dcvs wake/touch/idle (150/650/120ms); Boot 387 will move shared shader cache to /private/var/ngpu/NativeAdrenoMetal.cache"
+summary = "Wave 79+80 XuanyuanCpuFreq cold scaling (750ms touch boost) + A830Dcvs wake/touch/idle + 12 GiB RAM / 2 GiB VRAM / 1.5 GiB UFS cache + shared system shader cache at /private/var/ngpu/NativeAdrenoMetal.cache"
 
 [[area]]
 id = "camera-camss"

@@ -1,10 +1,124 @@
-name: Device documentation
+name: Device documentation and repository checks
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  porting-record:
-    uses: UniXNU/UniXNU/.github/workflows/porting-record.yml@main
+  validate:
+    name: Repository & Boot 394 compliance checks (SHA-256)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone SHA-256 repository natively
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          # Native git clone auto-negotiates SHA-256 object format with GitHub,
+          # avoiding actions/checkout@v4's SHA-1 git init mismatch (client sha1; server sha256)
+          # and Node.js 20 deprecation warnings.
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              clone --no-tags --depth 50 "https://github.com/${REPO}.git" repo
+          cd repo
+          git checkout --detach "$SHA"
+          fmt="$(git rev-parse --show-object-format)"
+          echo "Checked out $(git rev-parse HEAD) (object-format=${fmt})"
+          test "$fmt" = "sha256"
+
+      - name: Validate TOML/JSON/Python/Bash & UniXNU open-source compliance
+        run: |
+          python3 - <<'PY'
+          import ast
+          import json
+          from pathlib import Path
+          import re
+          import subprocess
+          import tomllib
+
+          repo = Path("repo")
+          bad_ext = {
+              ".img", ".dmg", ".ipsw", ".bin", ".mbn", ".fw", ".dtb", ".aml",
+              ".efi", ".dylib", ".a", ".o", ".macho", ".delta", ".pyc",
+              ".zip", ".tar", ".gz", ".xz",
+          }
+
+          cr_files = []
+          bad_bins = []
+          pycache = []
+          errors = []
+
+          for f in sorted(repo.rglob("*")):
+              if ".git" in f.parts:
+                  continue
+              if f.is_dir():
+                  if f.name == "__pycache__":
+                      pycache.append(str(f.relative_to(repo)))
+                  continue
+              rel = str(f.relative_to(repo))
+              if f.suffix.lower() in bad_ext:
+                  bad_bins.append(rel)
+                  continue
+              raw = f.read_bytes()
+              if b"\x00" in raw:
+                  bad_bins.append(f"{rel} (NUL bytes)")
+                  continue
+              if b"\r" in raw:
+                  cr_files.append(rel)
+              txt = raw.decode("utf-8", errors="replace")
+              try:
+                  if f.suffix == ".py":
+                      ast.parse(txt, filename=rel)
+                  elif f.suffix == ".json":
+                      json.loads(txt)
+                  elif f.suffix == ".toml":
+                      tomllib.loads(txt)
+              except Exception as exc:
+                  errors.append(f"{rel}: {exc}")
+
+          # Validate bash syntax of clean-room builder
+          r = subprocess.run(
+              ["bash", "-n", str(repo / "scripts/build_from_scratch_wave80_12g.sh")],
+              capture_output=True, text=True,
+          )
+          if r.returncode != 0:
+              errors.append(f"build_from_scratch_wave80_12g.sh: {r.stderr.strip()}")
+
+          # Validate board.toml, feeds.toml, porting.toml, and unixnu.toml.example
+          board = tomllib.loads((repo / "board.toml").read_text(encoding="utf-8"))
+          assert board["board"]["name"] == "xuanyuan"
+          assert board["board"]["os_profile"] == "ios-27.2-24B119"
+
+          feeds = tomllib.loads((repo / "feeds.toml").read_text(encoding="utf-8"))
+          assert any(s.get("name") == "sm8750" for s in feeds.get("source", []))
+
+          porting = tomllib.loads((repo / "porting.toml").read_text(encoding="utf-8"))
+          assert porting["board"]["name"] == "xuanyuan"
+          assert len(porting.get("area", [])) >= 10
+
+          toml_txt = (repo / "configs/unixnu.toml.example").read_text(encoding="ascii")
+          m = re.search(r'args = "([^"]+)"', toml_txt)
+          assert m and len(m.group(1)) <= 1023 and "xds=2" in m.group(1)
+
+          closure = json.loads((repo / "scripts/data/fileset-24B119-closure-symbols.json").read_text(encoding="utf-8"))
+          assert len(closure["functions"]) >= 1800 and len(closure["data"]) >= 200
+
+          audit = json.loads((repo / "scripts/policies/ios-27.2-24B119/audit-image4-24B119.json").read_text(encoding="utf-8"))
+          assert len(audit["chained_fixups"]) == 4
+
+          if cr_files or bad_bins or pycache or errors:
+              raise SystemExit(
+                  f"FAILED: cr_files={cr_files[:10]} bad_bins={bad_bins[:10]} "
+                  f"pycache={pycache[:10]} errors={errors[:10]}"
+              )
+          print(
+              f"PASS: SHA-256 repo validated (CR=0, BAD_BINS=0, PYCACHE=0, "
+              f"closure_fn={len(closure['functions'])}, closure_data={len(closure['data'])}, "
+              f"unixnu_args={len(m.group(1))}/1023 ASCII)"
+          )
+          PY
