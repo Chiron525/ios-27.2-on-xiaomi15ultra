@@ -1,3 +1,4 @@
+native-ptrauth-null-portability.patch
 sheng-platform-power.patch
 ipados27-stack-alignment.patch
 xuanyuan-osmetaclass-vptr-store.patch

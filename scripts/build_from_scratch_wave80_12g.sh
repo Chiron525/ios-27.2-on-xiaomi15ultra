@@ -17,22 +17,30 @@
 # Optional environment overrides:
 #   OS_RAW_IMG=<path>        Raw APFS OS window image (used if trusted-key.bin is not yet generated)
 #   SYSTEMOS_RAW_IMG=<path>  Raw APFS SystemOS window image (used if trusted-key.bin is not yet generated)
-#   UEFI_DEVICE=<path>       Optional EDK2/Mu xuanyuan UEFI tree to rebuild 16 GiB Drivers/DarwinBoot.efi
-#   DARWINBOOT_EFI=<path>    Optional prebuilt local 16 GiB Drivers/DarwinBoot.efi
+#   UEFI_DEVICE=<path>       Optional EDK2/Mu xuanyuan UEFI tree (built via scripts/build_uefi_wave80.sh)
+#                            to import BOOTAA64.EFI (UniXNU.efi) & build 16 GiB Drivers/DarwinBoot.efi
+#   DARWINBOOT_EFI=<path>    Optional prebuilt local 16 GiB Drivers/DarwinBoot.efi (required for >8 GiB / 12 GiB RAM)
 #   SCRATCH_DATA_IMG=<path>  Required packed 24B119 Data seed for CONFIG_XNU_OWNER_DATA_MOUNT
 #                            (passed as --data-ramdisk to unixnu build kernel & payload)
 #   KERNELCACHE_24B119=<path> Decompressed 24B119 Apple kernelcache (for build-adapters.py & prelink;
 #                             auto-detected from $UNIXNU_ROOT/.cache/ipsw if omitted)
-#   TRUST_CACHE=<path>        Optional static trust cache (--trust-cache)
+#   TRUST_CACHE=<path>        Optional prebuilt kernel.macho.trustcache (--trust-cache)
+#   IPSW_TRUSTCACHES=<path>   Optional IPSW StaticTrustCache IM4P file or directory to auto-build
+#                             kernel.macho.trustcache via scripts/build_trustcache_24b119.py
+#                             (merges IPSW modules + signed Mach-O CDHashes from GPU_ADDON; zero trusted-key.bin dependency)
 #   OWNER_TRUST_CACHE=<path>  Optional owner trust cache bundle (--owner-trust-cache)
-#   GPU_ADDON=<path>          Optional NGPUADD2 GPU addon (--gpu-addon)
-#   BOOTAA64_EFI=<path>       Optional standalone EFI/BOOT/BOOTAA64.EFI fallback loader
+#   GPU_ADDON=<path>          Optional prebuilt NGPUADD2 kernel.macho.gpuaddon (--gpu-addon)
+#   GPU_ADDON_STAGE_DIR=<dir> Optional staged addon root (addons/, firmware/, audio/, ...) to auto-pack
+#                             kernel.macho.gpuaddon via scripts/build_gpuaddon_24b119.py
+#   BOOTAA64_EFI=<path>       Optional standalone EFI/BOOT/BOOTAA64.EFI (UniXNU.efi) fallback loader
 #   PREBUILT_KERNEL=<path>    Optional prelinked kernel.macho to skip kernel compilation and
 #                             only run payload + 12 GiB ADT patch + esp.img packing
-#   ATH12K_INCLUDE=<dir>      Optional Ath12kWifi include dir (containing nw_abi.h) so
-#                             build_adreno830_wave80.py also compiles WifiNet/XuanyuanWifiAwdl
-#   ATH12K_ARCHIVE=<path>     Optional libAth12kWifi.a to merge into libAdreno830.late.a
-#   QBT_ARCHIVE=<path>        Optional libQcaBluetooth.a to merge into libAdreno830.late.a
+#   ATH12K_SRC=<dir>          Optional upstream UniXNU/drivers/Ath12kWifi checkout (base commit 84e02e0)
+#                             to auto-build libAth12kWifi.a via package/ath12k-wifi/build_ath12k_24B119.py
+#   ATH12K_OPT=-Oz            Optimization level for ATH12K_SRC build (-Oz default avoids __TEXT_EXEC collision)
+#   ATH12K_INCLUDE=<dir>      Optional Ath12kWifi include dir (containing nw_abi.h) paired with ATH12K_ARCHIVE
+#   ATH12K_ARCHIVE=<path>     Optional prebuilt libAth12kWifi.a to merge into libAdreno830.late.a
+#   QBT_ARCHIVE=<path>        Optional libQcaBluetooth.a (upstream QcaBluetooth a4740937) to merge into libAdreno830.late.a
 #   QBT_INCLUDE=<dir>         Optional QcaBluetooth include dir for A830Probe BT hooks
 #   WDT_SECONDS=840           Watchdog return timer in seconds (default 840)
 #   SKIP_OVERLAY=0           Set to 1 if UniXNU_ROOT already has the 24B119 overlay applied
@@ -54,10 +62,14 @@ DARWINBOOT_EFI="${DARWINBOOT_EFI:-}"
 SCRATCH_DATA_IMG="${SCRATCH_DATA_IMG:-}"
 KERNELCACHE_24B119="${KERNELCACHE_24B119:-}"
 TRUST_CACHE="${TRUST_CACHE:-}"
+IPSW_TRUSTCACHES="${IPSW_TRUSTCACHES:-}"
 OWNER_TRUST_CACHE="${OWNER_TRUST_CACHE:-}"
 GPU_ADDON="${GPU_ADDON:-}"
+GPU_ADDON_STAGE_DIR="${GPU_ADDON_STAGE_DIR:-}"
 BOOTAA64_EFI="${BOOTAA64_EFI:-}"
 PREBUILT_KERNEL="${PREBUILT_KERNEL:-}"
+ATH12K_SRC="${ATH12K_SRC:-}"
+ATH12K_OPT="${ATH12K_OPT:--Oz}"
 ATH12K_INCLUDE="${ATH12K_INCLUDE:-}"
 ATH12K_ARCHIVE="${ATH12K_ARCHIVE:-}"
 QBT_ARCHIVE="${QBT_ARCHIVE:-}"
@@ -132,6 +144,10 @@ if [[ "$SKIP_OVERLAY" != "1" ]]; then
         apply_git_overlay "$UNIXNU_ROOT/drivers/ArmCpu" \
             "$BOARD_REPO/patches/unixnu-upstream/armcpu-sm8750-overlay.patch" \
             "armcpu-sm8750-overlay.patch (expected ArmCpu 5f370269)"
+    [[ -d "$UNIXNU_ROOT/kits/VerifiedRoot/.git" || -f "$UNIXNU_ROOT/kits/VerifiedRoot/.git" ]] && \
+        apply_git_overlay "$UNIXNU_ROOT/kits/VerifiedRoot" \
+            "$BOARD_REPO/patches/unixnu-upstream/verifiedroot-linux-overlay.patch" \
+            "verifiedroot-linux-overlay.patch (expected VerifiedRoot 974f043d)"
 fi
 
 mkdir -p -- \
@@ -152,6 +168,7 @@ UNIXNU_COMMON_ARGS=(
     -D "$BOARD_REPO"
     --local-module "sm8750=$BOARD_REPO/soc/sm8750"
     --local-module "kit:XnuPrelink=$UNIXNU_ROOT/kits/XnuPrelink"
+    --local-module "kit:VerifiedRoot=$UNIXNU_ROOT/kits/VerifiedRoot"
 )
 (
     cd "$UNIXNU_ROOT"
@@ -196,6 +213,26 @@ fi
 
 if [[ -z "$SCRATCH_DATA_IMG" || ! -f "$SCRATCH_DATA_IMG" ]]; then
     die "CONFIG_XNU_OWNER_DATA_MOUNT=y requires SCRATCH_DATA_IMG=/path/to/scratch-data.img (packed 24B119 APFS Data seed)"
+fi
+
+if [[ -z "$GPU_ADDON" && -n "$GPU_ADDON_STAGE_DIR" && -d "$GPU_ADDON_STAGE_DIR" ]]; then
+    echo "=== [3b/8] Pack NGPUADD2 kernel.macho.gpuaddon from GPU_ADDON_STAGE_DIR ==="
+    GPU_ADDON="$OUT_DIR/kernel.macho.gpuaddon"
+    PYTHONPATH="$BOARD_REPO/scripts" python3 -B "$BOARD_REPO/scripts/build_gpuaddon_24b119.py" \
+        --stage-dir "$GPU_ADDON_STAGE_DIR" \
+        --out "$GPU_ADDON"
+fi
+
+if [[ -z "$TRUST_CACHE" && -n "$IPSW_TRUSTCACHES" && -e "$IPSW_TRUSTCACHES" ]]; then
+    echo "=== [3c/8] Build kernel.macho.trustcache from IPSW_TRUSTCACHES (+ GPU_ADDON CDHashes) ==="
+    TRUST_CACHE="$OUT_DIR/kernel.macho.trustcache"
+    TC_ARGS=(--out "$TRUST_CACHE")
+    IFS=':' read -r -a _tc_inputs <<< "$IPSW_TRUSTCACHES"
+    for _tc_in in "${_tc_inputs[@]}"; do
+        [[ -n "$_tc_in" ]] && TC_ARGS+=(--ipsw-trust "$_tc_in")
+    done
+    [[ -n "$GPU_ADDON" && -f "$GPU_ADDON" ]] && TC_ARGS+=(--gpu-addon "$GPU_ADDON")
+    python3 -B "$BOARD_REPO/scripts/build_trustcache_24b119.py" "${TC_ARGS[@]}"
 fi
 
 PAYLOAD_ARGS=(
@@ -263,6 +300,18 @@ else
             --out "$BB_OUT"
     fi
     [[ -s "$BB_OUT/libQcomBaseband.a" ]] || die "Failed to build $BB_OUT/libQcomBaseband.a"
+
+    if [[ -z "$ATH12K_ARCHIVE" && -n "$ATH12K_SRC" && -d "$ATH12K_SRC" ]]; then
+        echo "=== [5a/8] Build Qualcomm Peach libAth12kWifi.a ($ATH12K_OPT) from ATH12K_SRC ==="
+        ATH12K_OUT="$OUT_DIR/ath12k-runtime"
+        python3 -B "$BOARD_REPO/package/ath12k-wifi/build_ath12k_24B119.py" \
+            --ath12k-dir "$ATH12K_SRC" \
+            --out "$ATH12K_OUT" \
+            --opt "$ATH12K_OPT"
+        ATH12K_ARCHIVE="$ATH12K_OUT/libAth12kWifi.a"
+        [[ -z "$ATH12K_INCLUDE" && -d "$ATH12K_OUT/Ath12kWifi-work/include" ]] && \
+            ATH12K_INCLUDE="$ATH12K_OUT/Ath12kWifi-work/include"
+    fi
 
     GPU_OUT=""
     if [[ -n "$GPU_FW_DIR" && -d "$GPU_FW_DIR" ]]; then
@@ -501,12 +550,23 @@ else
 fi
 [[ ! -f "$STAGE_DIR/scratch-data.img" && -f "$SCRATCH_DATA_IMG" ]] && cp -f "$SCRATCH_DATA_IMG" "$STAGE_DIR/scratch-data.img"
 
-# Optional standalone UEFI fallback loader from a local build.
+# Optional standalone UEFI fallback loader (BOOTAA64.EFI = UniXNU.efi).
 if [[ -n "$BOOTAA64_EFI" ]]; then
     [[ -s "$BOOTAA64_EFI" ]] || die "BOOTAA64_EFI does not exist or is empty: $BOOTAA64_EFI"
     cp -f "$BOOTAA64_EFI" "$STAGE_DIR/BOOTAA64.EFI"
-elif [[ ! -s "$STAGE_DIR/BOOTAA64.EFI" ]]; then
-    echo "NOTE: standalone EFI/BOOT/BOOTAA64.EFI absent; firmware must supply UniXNU."
+elif [[ -n "$UEFI_DEVICE" && -d "$UEFI_DEVICE" ]]; then
+    for cand in \
+        "$UEFI_DEVICE/Build/xuanyuanPkg/DEBUG_CLANGPDB/AARCH64/UniXNU.efi" \
+        "$UEFI_DEVICE/Build/xuanyuanPkg/RELEASE_CLANGPDB/AARCH64/UniXNU.efi"; do
+        if [[ -s "$cand" ]]; then
+            cp -f "$cand" "$STAGE_DIR/BOOTAA64.EFI"
+            echo "Imported BOOTAA64.EFI from $cand"
+            break
+        fi
+    done
+fi
+if [[ ! -s "$STAGE_DIR/BOOTAA64.EFI" ]]; then
+    echo "NOTE: standalone EFI/BOOT/BOOTAA64.EFI absent; build via scripts/build_uefi_wave80.sh or pass BOOTAA64_EFI=..."
 fi
 
 # Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs)
@@ -567,4 +627,17 @@ if [[ -f "$STAGE_DIR/Drivers/DarwinBoot.efi" ]]; then
 fi
 
 sha256sum "$ESP"
+echo "=== ESP Payload Summary ==="
+for _item in \
+    "BOOTAA64.EFI:$STAGE_DIR/BOOTAA64.EFI:scripts/build_uefi_wave80.sh (BOOTAA64_EFI / UEFI_DEVICE)" \
+    "Drivers/DarwinBoot.efi:$STAGE_DIR/Drivers/DarwinBoot.efi:scripts/build_uefi_wave80.sh (DARWINBOOT_EFI / UEFI_DEVICE, required for 12 GiB RAM)" \
+    "kernel.macho.trustcache:$STAGE_DIR/kernel.macho.trustcache:scripts/build_trustcache_24b119.py (TRUST_CACHE / IPSW_TRUSTCACHES)" \
+    "kernel.macho.gpuaddon:$STAGE_DIR/kernel.macho.gpuaddon:scripts/build_gpuaddon_24b119.py (GPU_ADDON / GPU_ADDON_STAGE_DIR)"; do
+    IFS=':' read -r _label _path _hint <<< "$_item"
+    if [[ -s "$_path" ]]; then
+        printf '  [INCLUDED] %-26s (%s bytes)\n' "$_label" "$(wc -c < "$_path")"
+    else
+        printf '  [OMITTED ] %-26s -> build/pass via %s\n' "$_label" "$_hint"
+    fi
+done
 echo "CLEAN_ROOM_WAVE80_12G_BUILD_COMPLETE -> $ESP"

@@ -109,8 +109,8 @@ ios-27.2-on-xiaomi15ultra/
 > **完整环境与工具版本清单请参阅 [`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md)**。核心已验证环境摘要：
 > - **宿主机**：Ubuntu 24.04.5 LTS（`x86_64`，原生 Linux 或 WSL2，建议 ≥ 16 GiB RAM 与 ≥ 40 GiB `ext4` 磁盘空间；macOS 亦可用 Xcode CLT + Homebrew LLVM/LLD）。
 > - **基础工具**：Python `3.12+`、Git `2.43+`、GNU Make `4.3`、CMake `3.28+`、Ninja `1.11+`、`patch` `2.7.6`、`unifdef` `2.12`、`dtc` `1.7.0`、`mtools` `4.0.43`、宿主 `clang`/`ld.lld`（`18.1.3`）。
-> - **核心交叉工具链**：UniXNU `/opt/unixnu-linux`（由上游 `scripts/linux/setup-toolchain.py` 安装，提供 `ld64-956.6`/`mig`/`iig`/`lzfse`/`xcrun`）+ 支持 `arm64e` PAC 的 **`clang-24`**（`llvm-project` `58c46bae2118`）+ **`llvm-objcopy >= 21`**（实测 `21.1.8`，Mach-O `--globalize-symbol`/`--redefine-syms` 必需；默认非 LTO 流程无需 `libLTO.so`）。
-> - **可选工具链**：用户态 iOS 守护进程（`ld64-956.6`+TAPI `1600.0.11`、`iPhoneOS.sdk`、`rcodesign 0.29.0`）、UEFI `DarwinBoot.efi`（`7Night-kqx/uefi-dada` + `lld-link`/`llvm-lib`/`nasm`/`iasl`/`GenFw`）、真机刷写（`adb`/`fastboot`）。
+> - **核心交叉工具链**：直接使用上游 `scripts/linux/setup-toolchain.py` 安装的 `/opt/unixnu-linux`（含 `ld64-956.6` 与标准上游 **`clang-24`** `llvm-project@58c46bae2118`，借助 `patches/xnu-12377/native-ptrauth-null-portability.patch` 无需私有 `llvm-ptrauth` 分支；`verifiedroot-linux-overlay.patch` 自动修复 Linux 下 `make-root-policies.py`）+ **`llvm-objcopy >= 21`**（实测 `21.1.8`；默认非 LTO 流程无需 `libLTO.so`）。
+> - **核心构建 vs 完整 Boot 394（12 GiB）ESP**：默认命令生成核心 5 件（`kernel.macho` + 12 GiB `kernel.macho.adt` + `scratch-data.img` + `unixnu.toml` + `checkpoint.txt`）；如需补齐完整 Boot 394 的其余 4 件与全外设，请使用仓库内置构建器：[`scripts/build_uefi_wave80.sh`](scripts/build_uefi_wave80.sh)（生成 `BOOTAA64.EFI` + 解锁 12 GiB 必需的 `Drivers/DarwinBoot.efi`）、[`scripts/build_gpuaddon_24b119.py`](scripts/build_gpuaddon_24b119.py)（打包 `kernel.macho.gpuaddon`）、[`scripts/build_trustcache_24b119.py`](scripts/build_trustcache_24b119.py)（由 IPSW TrustCache + addon CDHash 生成 `kernel.macho.trustcache`，与 `trusted-key.bin` 无关），以及 `ATH12K_SRC`/`QBT_ARCHIVE`。
 
 1. **同步上游 UniXNU 与参考工具链**：
    - 上游主仓：[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)
