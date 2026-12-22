@@ -7,6 +7,7 @@
 #
 # Required inputs:
 #   XUANYUAN_DTB=/path/to/sm8750-xiaomi-xuanyuan.dtb   (user-extracted Xiaomi 15 Ultra stock DTB)
+#   UNIXNU_ROOT=/path/to/UniXNU                        (provides package/UniXNUPkg & drivers/DarwinBoot/DarwinBootPkg)
 #
 # Optional overrides:
 #   UEFI_DIR=$PWD/uefi-dada-xuanyuan   (target checkout/build directory for 7Night-kqx/uefi-dada)
@@ -17,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BOARD_REPO="${BOARD_REPO:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
+UNIXNU_ROOT="${UNIXNU_ROOT:-}"
 UEFI_DIR="${UEFI_DIR:-$PWD/uefi-dada-xuanyuan}"
 OUT_DIR="${OUT_DIR:-$PWD/out-uefi-wave80}"
 BUILD_MODE="${BUILD_MODE:-DEBUG}"
@@ -37,8 +39,11 @@ need_cmd() {
 [[ -f "$BOARD_REPO/uefi/xuanyuanPkg/xuanyuan.dsc" ]] || die "Missing $BOARD_REPO/uefi/xuanyuanPkg/xuanyuan.dsc"
 [[ -n "$XUANYUAN_DTB" && -f "$XUANYUAN_DTB" ]] || \
     die "Set XUANYUAN_DTB=/path/to/sm8750-xiaomi-xuanyuan.dtb (extracted from your Xiaomi 15 Ultra boot/dtbo image)"
+[[ -n "$UNIXNU_ROOT" && -d "$UNIXNU_ROOT/package/UniXNUPkg" && -d "$UNIXNU_ROOT/drivers/DarwinBoot/DarwinBootPkg" ]] || \
+    die "Set UNIXNU_ROOT=/path/to/UniXNU (must contain package/UniXNUPkg and drivers/DarwinBoot/DarwinBootPkg)"
 
 need_cmd git
+need_cmd make
 need_cmd python3
 need_cmd clang
 need_cmd lld-link
@@ -56,13 +61,22 @@ if [[ "$SKIP_CLONE" != "1" && ! -d "$UEFI_DIR/.git" ]]; then
 fi
 [[ -f "$UEFI_DIR/build_uefi.py" ]] || die "UEFI_DIR does not look like 7Night-kqx/uefi-dada: $UEFI_DIR"
 
-echo "=== [2/4] Overlay uefi/xuanyuanPkg, generate ACPI .aml tables & install stock DTB ==="
+echo "=== [2/4] Overlay uefi/xuanyuanPkg, link UniXNUPkg/DarwinBootPkg, build BaseTools, generate ACPI & install DTB ==="
 mkdir -p -- \
     "$UEFI_DIR/Platforms/Xiaomi/xuanyuanPkg/FdtBlob" \
     "$UEFI_DIR/Resources/Configs"
 cp -a "$BOARD_REPO/uefi/xuanyuanPkg/." "$UEFI_DIR/Platforms/Xiaomi/xuanyuanPkg/"
 cp -f "$BOARD_REPO/uefi/Resources/Configs/xuanyuan.toml" "$UEFI_DIR/Resources/Configs/xuanyuan.toml"
 cp -f "$XUANYUAN_DTB" "$UEFI_DIR/Platforms/Xiaomi/xuanyuanPkg/FdtBlob/sm8750-xiaomi-xuanyuan.dtb"
+
+# Expose UniXNUPkg & DarwinBootPkg on Platforms/Xiaomi (already in DeviceBuild.py PACKAGES_PATH).
+ln -sfn "$(readlink -f -- "$UNIXNU_ROOT/package/UniXNUPkg")" "$UEFI_DIR/Platforms/Xiaomi/UniXNUPkg"
+ln -sfn "$(readlink -f -- "$UNIXNU_ROOT/drivers/DarwinBoot/DarwinBootPkg")" "$UEFI_DIR/Platforms/Xiaomi/DarwinBootPkg"
+
+# Build Mu_Basecore BaseTools (including GenFw) on a fresh clone.
+if [[ ! -x "$UEFI_DIR/Mu_Basecore/BaseTools/Source/C/bin/GenFw" ]]; then
+    make -C "$UEFI_DIR/Mu_Basecore/BaseTools/Source/C" -j"$(nproc)"
+fi
 
 (
     cd "$UEFI_DIR/Platforms/Xiaomi/xuanyuanPkg/AcpiTables"

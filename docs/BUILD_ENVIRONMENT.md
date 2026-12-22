@@ -109,6 +109,7 @@ iOS 27.2 (`24B119`) 为原生 `arm64e` 目标，要求编译器支持 `--target=
 `BOOTAA64.EFI` 即 `7Night-kqx/uefi-dada` 编译产出的 `UniXNU.efi`，`Drivers/DarwinBoot.efi` 为基于同树与 `patches/wave80-darwinboot/` 编译的 16 GiB 窗口驱动。使用一键脚本：
 
 ```bash
+UNIXNU_ROOT="$HOME/work/UniXNU" \
 XUANYUAN_DTB="$HOME/work/vendor-fw/sm8750-xiaomi-xuanyuan.dtb" \
 UEFI_DIR="$HOME/work/uefi-dada-xuanyuan" \
 OUT_DIR="$HOME/work/out-uefi-wave80" \
@@ -181,3 +182,9 @@ bash "$HOME/work/ios-27.2-on-xiaomi15ultra/scripts/build_from_scratch_wave80_12g
 4. **`Native code would collide with collection data`（全量链接 Wi-Fi + 蓝牙 + GPU 时）**
    - 原因：原生 `__TEXT_EXEC` 段超出集合保留区间。
    - 解决：使用 `package/ath12k-wifi/build_ath12k_24B119.py --opt -Oz` 缩减 `libAth12kWifi.a` 代码体积。
+5. **早启 `IOService::_Dispatch` PAC failure**
+   - 原因：宿主 `/opt/unixnu-linux/XcodeDefault.xctoolchain/usr/bin/iig` 未包含 `scripts/linux/iig-port-darwin-target.patch`（`iig-port@ea6d147`）。
+   - 解决：`scripts/build_from_scratch_wave80_12g.sh` 现已在步骤 `[4/8]` 后自动检查 `IOService.iig.cpp` 是否含 `Let the compiler authenticate`，发现旧版 `iig` 立即报错拦截。
+6. **进入用户态后停在白苹果且日志出现 `XGPU USERS ... ngp=0/0/1` + `gpu 0/0`**
+   - 原因：使用了未合入 `patches/adreno-metal/` 的 24B119 补丁的旧 `NativeAdrenoMetal.bundle`。
+   - 解决：按 [`docs/BOOT394_USERLAND_ADDON_GUIDE.md`](BOOT394_USERLAND_ADDON_GUIDE.md) 运行 `scripts/apply_adreno_metal_24b119.py` 编译 24B119 `NativeAdrenoMetal.bundle`（双二进制 `CSSC=0`）并重新生成 `kernel.macho.gpuaddon` + `kernel.macho.trustcache`。

@@ -269,6 +269,14 @@ else
         (cd "$TREE" && UNIXNU_XNU_ARCH=arm64e python3 -B scripts/linux/prepare-xnu.py source)
     fi
 
+    # Preflight gate: verify host `iig` includes scripts/linux/iig-port-darwin-target.patch
+    # (iig-port@ea6d147). An unpatched iig omits the arm64e member-function pointer auth
+    # helper and causes an early boot PAC failure in IOService::_Dispatch.
+    IIG_SAMPLE="$(find "$TREE/build/xnu/ios-obj" -name "IOService.iig.cpp" -print -quit 2>/dev/null || true)"
+    if [[ -n "$IIG_SAMPLE" ]] && ! grep -q "Let the compiler authenticate" "$IIG_SAMPLE"; then
+        die "Stale/unpatched iig detected ($IIG_SAMPLE lacks 'Let the compiler authenticate'). Rebuild iig from iig-port@ea6d147 with UniXNU scripts/linux/iig-port-darwin-target.patch, delete stale *.iig.cpp/*.iig.cpo, and re-run."
+    fi
+
     echo "=== [5/8] Build Wave 80 libXuanyuanStorage.a, libQcomBaseband.a & optional libAdreno830.late.a ==="
     BH547_TRANSLATED_DMA=1 \
     BH547_UFS_LARGE_IO=1 \

@@ -2,7 +2,7 @@
 
 在 **Xiaomi 15 Ultra（代号 `xuanyuan`，Snapdragon 8 Elite / SM8750，Adreno 830）** 上基于 [UniXNU](https://github.com/UniXNU/UniXNU) 架构原生引导并运行 **arm64e iOS 27.2（`24B119` / `iPhone19,7`）** 的开源设备支持仓库。
 
-> [English README](README_EN.md) · [构建环境与工具链说明](docs/BUILD_ENVIRONMENT.md) · [金牌基线交接文档 (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [前序基线 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [English README](README_EN.md) · [构建环境与工具链说明](docs/BUILD_ENVIRONMENT.md) · [用户态 Addon 与 Clean-Install 指南](docs/BOOT394_USERLAND_ADDON_GUIDE.md) · [金牌基线交接文档 (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [前序基线 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ---
 
@@ -95,6 +95,7 @@ ios-27.2-on-xiaomi15ultra/
 │   ├── relocate-*.py / patch_adt_*.py # Mach-O __KLDDATA 重定位工具与完整 24B119->Wave 80 ADT 补丁链
 │   └── build_boot386..394*          # 归档的本地增量回归构建脚本（仅供审计参考）
 └── docs/
+    ├── BOOT394_USERLAND_ADDON_GUIDE.md # 24B119 NativeAdrenoMetal 白苹果排障、119 文件 Addon 清单与 --wipe-data 指南
     ├── BUILD_ENVIRONMENT.md         # 构建宿主机环境、交叉工具链版本、可选工具与常见问题说明
     ├── HANDOFF_BOOT394_BASELINE.md  # Boot 394 Wave 80（12 GiB RAM + 2 GiB VRAM + 1.5 GiB UFS + 120Hz 打断动画）金牌基线交接文档
     ├── HANDOFF_BOOT388_BASELINE.md  # Boot 388 Wave 78+79c 金牌基线交接文档

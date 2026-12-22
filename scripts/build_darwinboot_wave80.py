@@ -36,14 +36,12 @@ def clang_command(
     old_driver: Path | None,
 ) -> list[str]:
     includes = shlex.split((recorded_output / "inc.lst").read_text(encoding="utf-8"))
+    # Keep DarwinBootPkg/Driver in inc.lst AFTER `-I <src_dir>` so companion headers
+    # (BootArgs.h, BootVideo.h, etc.) resolve while patches/wave80-darwinboot/WindowSize.h
+    # takes precedence. Only strip an explicit --old-driver path if requested.
     if old_driver is not None:
         old_flag = f"-I{old_driver}"
         includes = [inc for inc in includes if inc != old_flag]
-    else:
-        includes = [
-            inc for inc in includes
-            if not inc.endswith("DarwinBootPkg/Driver")
-        ]
     flags = shlex.split(settings["CC_FLAGS"].replace("$(BASE_NAME)", settings["BASE_NAME"]))
     return [clang_bin, "-I", str(src_dir), *flags, *includes]
 
