@@ -10,7 +10,7 @@
  	}
  	return 0u;
  }
-@@ -1035,7 +1038,57 @@
+@@ -1035,7 +1038,61 @@
  		uint64_t c = xy_t8160_get_reg(state, ra, false);
  		res = ((instr & 0x00008000u) != 0) ? (c - a * b) : (c + a * b);
  		is_cpa = true;
@@ -44,7 +44,11 @@
 +			if (is_user) {
 +				set_user_saved_state_pc(state, (register_t)npc);
 +			} else {
-+				set_saved_state_pc(state, (register_t)npc);
++#if HAS_ADD_SAVED_STATE_PC
++				add_saved_state_pc(state, (int64_t)imm19 << 2);
++#else
++				saved_state64(state)->pc = npc;
++#endif
 +			}
 +		} else {
 +			xy_t8160_advance_pc(state, is_user);

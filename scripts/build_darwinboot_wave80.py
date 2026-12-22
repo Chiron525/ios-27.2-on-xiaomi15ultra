@@ -1,25 +1,17 @@
 #!/usr/bin/env python3
-"""Build the Wave 80 DarwinBoot UEFI driver in a WSL scratch directory."""
+"""Clean-room, parameterized Wave 80 DarwinBoot UEFI driver builder (16 GiB RAM window)."""
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 
-
-WORKSPACE = Path(__file__).resolve().parent
-UEFI = Path("/root/work/uefi-device")
-FIRMWARE = Path("/root/work/xuanyuan-24A446")
-OLD_DRIVER = (
-    FIRMWARE / "out-firmware/xuanyuan/ipados-27.0.1-24A446/xuanyuan_ipados27"
-    / "tree/drivers/DarwinBoot/DarwinBootPkg/Driver"
-)
-RECORDED_BUILD = UEFI / "Build/xuanyuanPkg/DEBUG_CLANGPDB/AARCH64/DarwinBootPkg/Driver/DarwinBoot"
-RECORDED_OUTPUT = RECORDED_BUILD / "OUTPUT"
-GENFW = UEFI / "Mu_Basecore/BaseTools/Source/C/bin/GenFw"
-DEFAULT_SOURCE = WORKSPACE / "wave80-boot391-src/darwinboot"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SOURCE = REPO_ROOT / "patches/wave80-darwinboot"
 UPGRADE_MARKER = "DARWINBOOT: loader v2 upgraded (16GiB window)".encode("utf-16le")
 
 
@@ -27,30 +19,71 @@ def verify_driver(data: bytes) -> None:
     if not data.startswith(b"MZ") or b"PE\x00\x00" not in data:
         raise ValueError("DarwinBoot.efi is missing the MZ or PE signature")
     if UPGRADE_MARKER not in data:
-        raise ValueError("DarwinBoot.efi is missing the Boot 391 upgrade marker")
+        raise ValueError("DarwinBoot.efi is missing the Wave 80 16 GiB upgrade marker")
 
 
-def read_build_settings() -> dict[str, str]:
-    makefile = (RECORDED_BUILD / "GNUmakefile").read_text()
+def read_build_settings(recorded_build: Path) -> dict[str, str]:
+    makefile = (recorded_build / "GNUmakefile").read_text(encoding="utf-8")
     # The last assignment wins, as in the generated makefile.
     return dict(re.findall(r"^([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*(.*)$", makefile, re.MULTILINE))
 
 
-def clang_command(src_dir: Path, settings: dict[str, str]) -> list[str]:
-    includes = shlex.split((RECORDED_OUTPUT / "inc.lst").read_text())
-    includes.remove(f"-I{OLD_DRIVER}")
+def clang_command(
+    src_dir: Path,
+    recorded_output: Path,
+    settings: dict[str, str],
+    clang_bin: str,
+    old_driver: Path | None,
+) -> list[str]:
+    includes = shlex.split((recorded_output / "inc.lst").read_text(encoding="utf-8"))
+    if old_driver is not None:
+        old_flag = f"-I{old_driver}"
+        includes = [inc for inc in includes if inc != old_flag]
+    else:
+        includes = [
+            inc for inc in includes
+            if not inc.endswith("DarwinBootPkg/Driver")
+        ]
     flags = shlex.split(settings["CC_FLAGS"].replace("$(BASE_NAME)", settings["BASE_NAME"]))
-    return ["/usr/bin/clang", "-I", str(src_dir), *flags, *includes]
+    return [clang_bin, "-I", str(src_dir), *flags, *includes]
 
 
-def build(src_dir: Path, out_dir: Path) -> None:
+def build(
+    src_dir: Path,
+    out_dir: Path,
+    uefi_dir: Path,
+    recorded_build: Path | None = None,
+    genfw: Path | None = None,
+    old_driver: Path | None = None,
+    clang_bin: str | None = None,
+    llvm_lib_bin: str | None = None,
+    lld_link_bin: str | None = None,
+) -> None:
     src_dir = src_dir.resolve(strict=True)
     out_dir = out_dir.resolve()
-    if any(out_dir.is_relative_to(path.resolve()) for path in (UEFI, FIRMWARE)):
-        raise ValueError(f"Choose a scratch directory outside the reference trees: {out_dir}")
+    uefi_dir = uefi_dir.resolve(strict=True)
 
-    settings = read_build_settings()
-    compile_cmd = clang_command(src_dir, settings)
+    if out_dir.is_relative_to(uefi_dir):
+        raise ValueError(f"Choose an output directory outside the UEFI tree: {out_dir}")
+
+    recorded_build = (
+        recorded_build.resolve(strict=True)
+        if recorded_build
+        else (uefi_dir / "Build/xuanyuanPkg/DEBUG_CLANGPDB/AARCH64/DarwinBootPkg/Driver/DarwinBoot").resolve(strict=True)
+    )
+    recorded_output = recorded_build / "OUTPUT"
+    genfw = (
+        genfw.resolve(strict=True)
+        if genfw
+        else (uefi_dir / "Mu_Basecore/BaseTools/Source/C/bin/GenFw").resolve(strict=True)
+    )
+
+    clang_bin = clang_bin or shutil.which("clang") or "/usr/bin/clang"
+    llvm_lib_bin = llvm_lib_bin or shutil.which("llvm-lib") or "/usr/bin/llvm-lib"
+    lld_link_bin = lld_link_bin or shutil.which("lld-link") or "/usr/bin/lld-link"
+
+    settings = read_build_settings(recorded_build)
+    compile_cmd = clang_command(src_dir, recorded_output, settings, clang_bin, old_driver)
     link_flags = shlex.split(settings["DLINK_FLAGS"].replace("$(IMAGE_ENTRY_POINT)", "_ModuleEntryPoint"))
 
     obj = out_dir / "DarwinBoot.obj"
@@ -59,38 +92,41 @@ def build(src_dir: Path, out_dir: Path) -> None:
     efi = out_dir / "DarwinBoot.efi"
     lib_list = out_dir / "static_libs.lst"
     import_lib = out_dir / "DarwinBoot.import.lib"
-    outputs = (obj, archive, dll, efi, lib_list, import_lib, out_dir / "DarwinBoot.pdb", out_dir / "DarwinBoot.map")
-    for path in outputs:
-        if path.exists() or path.is_symlink():
-            raise FileExistsError(f"Build output already exists: {path}")
 
-    libraries = (RECORDED_OUTPUT / "static_library_files.lst").read_text().splitlines()
-    original_archive = str(RECORDED_OUTPUT / "DarwinBoot.lib")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for path in (obj, archive, dll, efi, lib_list, import_lib, out_dir / "DarwinBoot.pdb", out_dir / "DarwinBoot.map"):
+        path.unlink(missing_ok=True)
+
+    libraries = (recorded_output / "static_library_files.lst").read_text(encoding="utf-8").splitlines()
+    original_archive = str(recorded_output / "DarwinBoot.lib")
     if libraries.count(original_archive) != 1:
         raise ValueError(f"Expected exactly one {original_archive} in the recorded linker inputs")
     libraries[libraries.index(original_archive)] = str(archive)
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        [*compile_cmd, "-c", "-o", obj, src_dir / "DarwinBoot.c"], cwd=out_dir, check=True
+        [*compile_cmd, "-c", "-o", str(obj), str(src_dir / "DarwinBoot.c")],
+        cwd=out_dir,
+        check=True,
     )
     subprocess.run(
         [
-            "/usr/bin/llvm-lib", f"/OUT:{archive}", obj,
-            RECORDED_OUTPUT / "AutoGen.obj", RECORDED_OUTPUT / "Entry.obj",
+            llvm_lib_bin,
+            f"/OUT:{archive}",
+            str(obj),
+            str(recorded_output / "AutoGen.obj"),
+            str(recorded_output / "Entry.obj"),
         ],
         cwd=out_dir,
         check=True,
     )
     lib_list.write_text("".join(f'"{library}"\n' for library in libraries), encoding="utf-8")
-    # Keep the linker's import library separate from its input archive.
     subprocess.run(
-        ["/usr/bin/lld-link", f"/OUT:{dll}", *link_flags, f"/IMPLIB:{import_lib}", f"@{lib_list}"],
+        [lld_link_bin, f"/OUT:{dll}", *link_flags, f"/IMPLIB:{import_lib}", f"@{lib_list}"],
         cwd=out_dir,
         check=True,
     )
     subprocess.run(
-        [GENFW, "-e", "UEFI_DRIVER", "-o", efi, dll, "--keepexceptiontable"],
+        [str(genfw), "-e", "UEFI_DRIVER", "-o", str(efi), str(dll), "--keepexceptiontable"],
         cwd=out_dir,
         check=True,
     )
@@ -105,8 +141,32 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--src-dir", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument(
+        "--uefi-dir",
+        type=Path,
+        default=Path(os.environ["UEFI_DEVICE"]) if os.environ.get("UEFI_DEVICE") else None,
+        help="Path to the Mu/EDK2 xuanyuan UEFI build tree (or set UEFI_DEVICE)",
+    )
+    parser.add_argument("--recorded-build", type=Path, default=None)
+    parser.add_argument("--genfw", type=Path, default=None)
+    parser.add_argument("--old-driver", type=Path, default=None)
+    parser.add_argument("--clang", default=None)
+    parser.add_argument("--llvm-lib", default=None)
+    parser.add_argument("--lld-link", default=None)
     args = parser.parse_args()
-    build(args.src_dir, args.out_dir)
+    if args.uefi_dir is None:
+        parser.error("Provide --uefi-dir /path/to/uefi-device or set UEFI_DEVICE")
+    build(
+        args.src_dir,
+        args.out_dir,
+        args.uefi_dir,
+        recorded_build=args.recorded_build,
+        genfw=args.genfw,
+        old_driver=args.old_driver,
+        clang_bin=args.clang,
+        llvm_lib_bin=args.llvm_lib,
+        lld_link_bin=args.lld_link,
+    )
 
 
 if __name__ == "__main__":

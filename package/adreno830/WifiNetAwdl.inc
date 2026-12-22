@@ -4,6 +4,8 @@
 #include <IOKit/IOLocks.h>
 #include <mach/mach_types.h>
 #include "WifiAwdlCore.h"
+extern "C" void xuanyuan_wifi_awdl_client_ready(void);
+extern "C" void xuanyuan_wifi_awdl_station_ready(void);
 
 namespace {
 
@@ -341,6 +343,11 @@ public:
                     } else {
                         result = static_cast<IOReturn>(handler(code, input + kRequestAt, input + kDataAt, length));
                     }
+                    // Station activation can follow an early administrative down
+                    // before awdl0's first event pipe. Never modify flags on GET.
+                    if (!result && set && !isAwdl && administrator && gPower &&
+                        (reqType == kScanReq || reqType == kScanReqMultiple || reqType == kAssociate))
+                        xuanyuan_wifi_awdl_station_ready();
                     if (!result && !set && !isAwdl && reqType == kCardCaps) {
                         uint32_t capsLen = 0;
                         memcpy(&capsLen, input + kRequestAt + 24, sizeof capsLen);
@@ -385,11 +392,13 @@ public:
         case 1: return answerByte(args, 1);
         case 2: {
             const IOReturn rc = registerEventAsync(args);
+            if (isAwdl && rc == kIOReturnSuccess) xuanyuan_wifi_awdl_client_ready();
             if (isAwdl) awdlInterfaceDiag(&gAwdlPipeDiagCount, "registerEventAsync rc=0x%x", static_cast<unsigned>(rc));
             return rc;
         }
         case 3: {
             const IOReturn rc = initEventPipe();
+            if (isAwdl && rc == kIOReturnSuccess) xuanyuan_wifi_awdl_client_ready();
             if (isAwdl) awdlInterfaceDiag(&gAwdlPipeDiagCount, "initEventPipe rc=0x%x", static_cast<unsigned>(rc));
             return rc;
         }
@@ -443,6 +452,8 @@ IOReturn awdl_new_user_client(IOService *provider, task_t task, void *securityID
         return finish(kIOReturnNotReady);
     }
     *handler = client;
+    if (isAwdl) xuanyuan_wifi_awdl_client_ready();
+    else if (admin && gPower) xuanyuan_wifi_awdl_station_ready();
     return finish(kIOReturnSuccess);
 }
 
@@ -580,6 +591,7 @@ IOService *awdl_start_interface(const uint8_t primary_mac[6], IOService *control
         xuanyuan_wifi_awdl_start(primary_mac);
         if (__atomic_load_n(&gAwdlOutput, __ATOMIC_ACQUIRE)) {
             __atomic_store_n(&gAwdlEnabled, true, __ATOMIC_RELEASE);
+            xuanyuan_wifi_awdl_client_ready();
             return reportStart(service, "ready", 0, ifp);
         }
         __atomic_store_n(&gAwdlIfp, nullptr, __ATOMIC_RELEASE);

@@ -68,7 +68,7 @@ struct Haptic {
     bool ready, active, havePrevious;
     int32_t previous;
     uint64_t readPos, silenceDeadline, safetyDeadline, cooldownDeadline;
-    uint32_t runCycles, silentCycles;
+    uint32_t runCycles, silentCycles, bursts, faultRun, preplayFault;
     uint32_t starts, stops, writes, frames, activeCycles, peak, maxVmax, safetyStops, errors;
 } haptic;
 
@@ -83,7 +83,10 @@ uint32_t waitStatus(volatile uint32_t *registers)
 {
     for (unsigned attempt = 0; attempt < 2000; ++attempt) {
         const uint32_t status = registers[0x08 / 4];
-        if (status & 1u) return status;
+        if (status & 1u) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            return status;
+        }
         IODelay(1);
     }
     return 0;
@@ -101,6 +104,7 @@ bool readReg(unsigned peripheral, uint32_t reg, uint8_t &value)
         __asm__ volatile("dsb sy" ::: "memory");
         if ((waitStatus(r) & 0xfu) != 1u) continue;
         value = uint8_t(r[0x18 / 4] & 0xffu);
+        __asm__ volatile("dsb sy" ::: "memory");
         IOLockUnlock(lock);
         return true;
     }
@@ -158,6 +162,7 @@ void abortStreamTransient()
 
 void failStream()
 {
+    haptic.faultRun = haptic.runCycles;
     haptic.ready = false;
     abortStreamTransient();
 }
@@ -192,9 +197,12 @@ bool configureIdle()
 {
     for (unsigned i = 0; i < kPeripherals; ++i)
         if (!readReg(i, kRevision, haptic.rev[i])) return false;
-    if (!readReg(kCfg, kFaultStatus, haptic.fault) || !readReg(kPtn, kFifoReady, haptic.fifoReady) ||
-        !writeReg(kCfg, kFaultClear, 0x07) || !readReg(kCfg, kFaultStatus, haptic.fault) ||
-        haptic.fault || !powerDown()) return false;
+    // Never acknowledge a supply or short-circuit fault during initialization.
+    // A residual auto-resonance error is the only clearable status.
+    if (!readReg(kCfg, kFaultStatus, haptic.fault) ||
+        (haptic.fault & ~kAutoResErrBit) || !readReg(kPtn, kFifoReady, haptic.fifoReady)) return false;
+    if ((haptic.fault & kAutoResErrBit) && !writeReg(kCfg, kFaultClear, kAutoResErrBit)) return false;
+    if (!readReg(kCfg, kFaultStatus, haptic.fault) || haptic.fault || !powerDown()) return false;
 
     const struct { uint32_t reg; uint8_t value; } defaults[] = {
         {kTlraHigh, 0x04}, {kTlraLow, 0x98}, {kWaveform, 0x11}, {kBrake, 0x41}, {kVmax, 0x29}, {kAutoresCfg, 0x00},
@@ -234,6 +242,7 @@ int prepareHardware()
             haptic.enable = haptic.play = haptic.amplitude = haptic.vmax = -1;
         }
         if (configureIdle()) return 0;
+        if (haptic.fault & ~kAutoResErrBit) break;
     }
     if (!powerDown()) ++haptic.errors;
     return EIO;
@@ -324,12 +333,17 @@ void consumeCycle()
         failStream();
         return;
     }
-    if (!faultRead ||
-        ((haptic.fault & kAutoResErrBit) && !writeReg(kCfg, kFaultClear, kAutoResErrBit))) {
-        abortStreamTransient();
+    if (!faultRead || (haptic.fault & ~kAutoResErrBit)) {
+        failStream();
         return;
     }
-    haptic.fault &= ~kAutoResErrBit;
+    if (haptic.fault & kAutoResErrBit) {
+        if (!writeReg(kCfg, kFaultClear, kAutoResErrBit) ||
+            !readReg(kCfg, kFaultStatus, haptic.fault) || haptic.fault) {
+            failStream();
+            return;
+        }
+    }
     if (!haptic.runCycles) haptic.safetyDeadline = deadlineMs(1000);
     ++haptic.runCycles;
     haptic.silenceDeadline = deadlineMs(12);
@@ -340,8 +354,31 @@ void consumeCycle()
     if (amplitude < 0x18) amplitude = 0x18;
     if (!writeChanged(kCfg, kVmax, uint8_t(vmax), haptic.vmax) ||
         !writeChanged(kPtn, kDirectPlay, uint8_t(amplitude), haptic.amplitude) ||
-        !writeChanged(kCfg, kEnable, 0x80, haptic.enable) ||
-        !writeChanged(kCfg, kPlay, 0x88, haptic.play)) {
+        !writeChanged(kCfg, kEnable, 0x80, haptic.enable)) {
+        abortStreamTransient();
+        return;
+    }
+    // Allow module enable to settle with PLAY still off. No SPMI lock
+    // crosses this delay. Never replay or acknowledge a hard fault.
+    if (haptic.play == 0) {
+        ++haptic.bursts;
+        IODelay(500);
+        if (!readReg(kCfg, kFaultStatus, haptic.fault)) {
+            abortStreamTransient();
+            return;
+        }
+        if (haptic.fault & kHardFaultMask) {
+            ++haptic.preplayFault;
+            failStream();
+            return;
+        }
+        if (haptic.fault || mach_absolute_time() >= haptic.silenceDeadline ||
+            mach_absolute_time() >= haptic.safetyDeadline) {
+            abortStreamTransient();
+            return;
+        }
+    }
+    if (!writeChanged(kCfg, kPlay, 0x88, haptic.play)) {
         abortStreamTransient();
         return;
     }
@@ -368,16 +405,16 @@ void worker(void *, wait_result_t)
 
 int hapticDiag SYSCTL_HANDLER_ARGS
 {
-    char line[320];
+    char line[512];
     if (haptic.lock) IOLockLock(haptic.lock);
     snprintf(line, sizeof(line),
              "ready=%u apids=%u/%u/%u rev=%u/%u/%u fault=0x%02x en=%u starts=%u stops=%u "
-             "writes=%u frames=%u active_cycles=%u peak=%u max_vmax=%u safety_stops=%u errors=%u",
+             "writes=%u frames=%u active_cycles=%u peak=%u max_vmax=%u safety_stops=%u errors=%u bursts=%u fault_run=%u preplay_fault=%u",
              unsigned(haptic.ready), haptic.apid[0], haptic.apid[1], haptic.apid[2],
              unsigned(haptic.rev[0]), unsigned(haptic.rev[1]), unsigned(haptic.rev[2]),
              unsigned(haptic.fault), unsigned(haptic.enable != 0), haptic.starts, haptic.stops,
              haptic.writes, haptic.frames, haptic.activeCycles, haptic.peak, haptic.maxVmax,
-             haptic.safetyStops, haptic.errors);
+             haptic.safetyStops, haptic.errors, haptic.bursts, haptic.faultRun, haptic.preplayFault);
     if (haptic.lock) IOLockUnlock(haptic.lock);
     return sysctl_handle_string(oidp, line, sizeof(line), req);
 }

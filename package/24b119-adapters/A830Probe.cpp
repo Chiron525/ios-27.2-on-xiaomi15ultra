@@ -2371,7 +2371,11 @@ extern "C" int native_ufs_wifi_dma_failed(void);
 #include <sys/kern_control_private.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/errno.h>
+#if __has_include("nw_control_endpoint.h")
 #include "nw_control_endpoint.h"
+#else
+#include "nw_control_endpoint_stub.h"
+#endif
 struct nw_lx_platform {
     uint64_t (*now_ms)(void);
     void (*sleep_ms)(unsigned int ms);

@@ -1,0 +1,57 @@
+## @file
+#  UEFI-side black box for Mu-Silicium (Xiaomi 15 / dada).
+#
+#  mu-Silicium's release build discards all DEBUG() output (DebugLib is
+#  BaseDebugLibNull), there is no UART, USB host mode is broken and no UEFI
+#  Shell is in the FV, so a UEFI that dies during or after the boot manager
+#  hand-off leaves no evidence whatsoever.
+#
+#  This driver rewrites two small ASCII files on the ESP so that the last
+#  boot's UEFI-side story can be read back from Android afterwards:
+#
+#    \EFI\BOOT\dada-uefi-trace.txt   heartbeat / stage / boot option / GOP
+#    \EFI\BOOT\dada-uefi-memmap.txt  full EFI memory map
+#
+#  The last heartbeat is the last moment the UEFI was alive; an "ebs" record
+#  means boot services were exited, i.e. the loader or the kernel took over.
+#
+#  Diagnostics only: remove this INF from dadaPkg/dada.dsc [Components] and
+#  from dadaPkg/Include/DXE.inc to disable.  See docs/uefi-fix.md §6.5.
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = UefiTraceDxe
+  FILE_GUID                      = c91f4d02-7a63-4e58-9b21-6f0d3a5c8e74
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UefiTraceDxeEntryPoint
+
+[Sources]
+  UefiTraceDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+  DebugLib
+
+[Guids]
+  gEfiGlobalVariableGuid
+  gEfiEventExitBootServicesGuid
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiLoadedImageProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+
+[Depex]
+  TRUE

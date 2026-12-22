@@ -20,7 +20,7 @@ archives = [
   "component:ArmDTPlatform",
   "component:ArmCpu",
   "build-libpthread-kernel.py",
-  "build-fileset-release-reference.py --tree . --lto",
+  "build-fileset-release-reference.py --tree .",
 ]
 
 [kernel.prelink]

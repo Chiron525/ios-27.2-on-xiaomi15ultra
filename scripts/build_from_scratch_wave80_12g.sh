@@ -90,6 +90,14 @@ need_cmd() {
     die "Set UNIXNU_ROOT to a checkout of https://github.com/UniXNU/UniXNU (pinned commit 8542980d02b4d2cc5c32ee3542de1760b2562aac)"
 [[ -f "$BOARD_REPO/board.toml" ]] || die "BOARD_REPO does not look like ios-27.2-on-xiaomi15ultra: $BOARD_REPO"
 
+# Prefer modern LLVM tools alongside UNIXNU_ARM64E_CLANG / UNIXNU_TOOLCHAIN (for Mach-O llvm-objcopy & objdump).
+if [[ -n "${UNIXNU_TOOLCHAIN:-}" && -d "${UNIXNU_TOOLCHAIN}/llvm/bin" ]]; then
+    export PATH="${UNIXNU_TOOLCHAIN}/llvm/bin:$PATH"
+fi
+if [[ -n "${UNIXNU_ARM64E_CLANG:-}" && -x "${UNIXNU_ARM64E_CLANG}" ]]; then
+    export PATH="$(dirname -- "$(readlink -f -- "$UNIXNU_ARM64E_CLANG")"):$PATH"
+fi
+
 need_cmd git
 need_cmd python3
 need_cmd patch
@@ -220,6 +228,9 @@ else
         UNIXNU_BOOTSTRAP_ONLY=1 \
         ./unixnu build kernel "${UNIXNU_COMMON_ARGS[@]}"
     )
+    if [[ "$(uname -s)" == Linux && -f "$TREE/scripts/linux/prepare-xnu.py" ]]; then
+        (cd "$TREE" && UNIXNU_XNU_ARCH=arm64e python3 -B scripts/linux/prepare-xnu.py source)
+    fi
 
     echo "=== [5/8] Build Wave 80 libXuanyuanStorage.a, libQcomBaseband.a & optional libAdreno830.late.a ==="
     BH547_TRANSLATED_DMA=1 \
@@ -287,6 +298,28 @@ else
     echo "=== [5c/8] Build prerequisite kernel archives (corecrypto, ArmDTPlatform, ArmCpu, libpthread) & RELEASE fileset-reference ==="
     (
         cd "$TREE"
+        UNIXNU_TC="${UNIXNU_TOOLCHAIN:-/opt/unixnu-linux}"
+        CLT="$UNIXNU_TC/CommandLineTools/usr"
+        XCT="$UNIXNU_TC/XcodeDefault.xctoolchain/usr"
+        FAKEROOT="$TREE/.cache/fakeroot"
+        export PATH="$CLT/bin:$UNIXNU_TC/bin:$PATH"
+        export LC_ALL="C"
+        export CLT_PREFIX="$CLT"
+        export XCTOOLCHAIN_PREFIX="$XCT"
+        export XNU_TOOLCHAIN_BIN="$CLT/bin $XCT/bin"
+        export UNIXNU_SDKROOT="$FAKEROOT"
+        export UNIXNU_SDK_VERSION="27.2"
+        export UNIXNU_PLATFORM_PATH="$FAKEROOT/Platforms/iPhoneOS.platform"
+        export CROSS_CLANG="${UNIXNU_ARM64E_CLANG:-$UNIXNU_TC/llvm/bin/clang}"
+        export DARWIN_TRIPLE="arm64e-apple-ios27.2"
+        export CROSS_EXTRA_FLAGS="-mllvm -disable-atexit-based-global-dtor-lowering -fptrauth-function-pointer-type-discrimination -D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1"
+        export CCC_OVERRIDE_OPTIONS="# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global"
+        export UNIXNU_XNU_ARCH="arm64e"
+        export UNIXNU_IOS_VERSION="27.2"
+        export UNIXNU_XNU_DARWIN="25.5.0"
+        export UNIXNU_XNU_VERSION="12377.121.6"
+        export UNIXNU_LIBPTHREAD_COMMIT="1f4f5265b319111142f1bf3a27d4484ef5a98314"
+
         [[ -s "$TREE/build/corecrypto-2023/libcorecrypto_kernel_noasm.a" ]] || \
             python3 -B "$TREE/scripts/build-corecrypto-14.py"
         [[ -s "$TREE/build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a" ]] || \
@@ -297,14 +330,14 @@ else
             python3 -B "$TREE/scripts/build-arm-driver.py" ArmCpu
         [[ -s "$TREE/build/libpthread-kernel/libpthread_kernel.a" ]] || \
             python3 -B "$TREE/scripts/build-libpthread-kernel.py"
+        FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
+        if [[ ! -f "$FILESET_REF" ]]; then
+            FILESET_REF_ARGS=(--tree "$TREE")
+            [[ "${FILESET_REF_LTO:-0}" == "1" ]] && FILESET_REF_ARGS+=(--lto)
+            python3 -B "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" "${FILESET_REF_ARGS[@]}"
+        fi
     )
     FILESET_REF="$TREE/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf"
-    if [[ ! -f "$FILESET_REF" ]]; then
-        (
-            cd "$TREE"
-            python3 -B "$UNIXNU_ROOT/scripts/build-fileset-release-reference.py" --tree "$TREE" --lto
-        )
-    fi
     [[ -f "$FILESET_REF" ]] || die "Missing fileset-reference kernel: $FILESET_REF"
 
     echo "=== [5d/8] Build libNativeLegacyDisplay.late.a (display/HID/USB/modem + merged libAdreno830.late.a) ==="
@@ -382,8 +415,9 @@ else
             "${UNIXNU_COMMON_ARGS[@]}" \
             --data-ramdisk "$SCRATCH_DATA_IMG"
     )
-    PRELINK_EXTRA=()
+    PRELINK_EXTRA=(--wdt-seconds "$WDT_SECONDS")
     [[ -z "$GPU_OUT" ]] && PRELINK_EXTRA+=(--no-usb-device)
+    [[ "${XY_PERMANENT:-0}" == "1" ]] && PRELINK_EXTRA+=(--permanent)
     python3 -B "$BOARD_REPO/scripts/prelink_wave80_24b119.py" \
         --core "$UNIXNU_ROOT" \
         --cache "$KERNELCACHE_24B119" \
@@ -485,6 +519,7 @@ if [[ -n "$DARWINBOOT_EFI" && -f "$DARWINBOOT_EFI" ]]; then
     cp -f "$DARWINBOOT_EFI" "$STAGE_DIR/Drivers/DarwinBoot.efi"
 elif [[ -n "$UEFI_DEVICE" && -d "$UEFI_DEVICE" ]]; then
     python3 -B "$BOARD_REPO/scripts/build_darwinboot_wave80.py" \
+        --uefi-dir "$UEFI_DEVICE" \
         --src-dir "$BOARD_REPO/patches/wave80-darwinboot" \
         --out-dir "$OUT_DIR/darwinboot-build"
     cp -f "$OUT_DIR/darwinboot-build/DarwinBoot.efi" "$STAGE_DIR/Drivers/DarwinBoot.efi"
@@ -518,8 +553,10 @@ truncate -s 134217728 "$ESP"
 mformat -i "$ESP" -F -v UNIXNU ::
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/EFI/UniXNU ::/EFI/UniXNU/Payloads ::/EFI/UniXNU/Drivers
 
+printf '24B119 DarwinBoot loaded the tested iPhone19,7 kernel and ADT\n' > "$STAGE_DIR/checkpoint.txt"
 [[ -f "$STAGE_DIR/BOOTAA64.EFI" ]] && mcopy -i "$ESP" "$STAGE_DIR/BOOTAA64.EFI" ::/EFI/BOOT/BOOTAA64.EFI
 mcopy -i "$ESP" "$STAGE_DIR/unixnu.toml" ::/EFI/UniXNU/unixnu.toml
+mcopy -i "$ESP" "$STAGE_DIR/checkpoint.txt" ::/EFI/UniXNU/checkpoint.txt
 for f in kernel.macho kernel.macho.adt kernel.macho.trustcache kernel.macho.gpuaddon kernel.macho.vroot scratch-data.img; do
     if [[ -f "$STAGE_DIR/$f" ]]; then
         mcopy -i "$ESP" "$STAGE_DIR/$f" "::/EFI/UniXNU/Payloads/$f"

@@ -13,6 +13,7 @@
 #include <sys/sysctl.h>
 #include <net/kpi_interface.h>
 #include <net/if_dl.h>
+#include <net/if.h>
 #include <net/if_types.h>
 extern "C" {
 #include <net/bpf.h>
@@ -27,6 +28,7 @@ extern "C" {
 #define SHENG_AWDL_SIOCSA80211 0x802869c8UL
 #define SHENG_AWDL_SIOCGA80211 0xc02869c9UL
 
+extern "C" void xuanyuan_wifi_awdl_client_ready(void);
 extern "C" void kprintf(const char *fmt, ...);
 extern "C" void xuanyuan_wifi_diag_append(const char *tag, const char *line);
 extern "C" int sheng_awdl_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
@@ -58,6 +60,11 @@ sheng_awdl_ioctl_state *gAwdlState;
 IOLock *gAwdlNodeLock;
 sheng_awdl_nodes *gAwdlNodes;
 uint32_t gAwdlNodeLogCount;
+// The AWDL virtual interface is attached UP by WifiNetAwdl. Reinstate this
+// on valid radio or client activation. Link and IFF_RUNNING remain peer-driven.
+unsigned gStationReady345, gControlReady345;
+bool gAwdlSuspended;
+unsigned gAwdlSleepCount, gAwdlResumeCount, gAwdlRestored, gAwdlRestoreErr;
 constexpr uint32_t kAwdlDiagLogLimit = 64u;
 uint32_t gAwdlLogged[1024 / 32];
 uint32_t gAwdlCtrlLogCount;
@@ -439,7 +446,17 @@ int dispatchAwdlRequest(unsigned long cmd, apple80211req_awdl *rq, void *kernelB
     sync = gAwdlState->sync_enabled;
     logCtrlSet = true;
   }
+  const bool activated = !rc && isSet && !gAwdlSuspended &&
+      gAwdlState->power_on && !gAwdlState->sleeping &&
+      gAwdlState->oper_mode != SHENG_AWDL_OPER_MODE_SUSPENDED &&
+      (rq->req_type == SHENG_A80211_POWER ||
+       rq->req_type == SHENG_A80211_AWDL_OPER_MODE ||
+       (rq->req_type == SHENG_A80211_AWDL_SYNC_ENABLED && gAwdlState->sync_enabled));
   IOLockUnlock(gAwdlLock);
+  if (activated) {
+    __atomic_add_fetch(&gControlReady345, 1u, __ATOMIC_RELAXED);
+    xuanyuan_wifi_awdl_client_ready();
+  }
   if (isSet && rq->req_type == SHENG_A80211_AWDL_PEER_PRESENCE) drainAwdlNodes();
 
   if (rc == 0 && !isSet) {
@@ -509,11 +526,11 @@ int awdlDiagSysctl SYSCTL_HANDLER_ARGS {
   nw_wifi_awdl_status status{};
   nw_wifi_awdl_status_get(&status);
 
-  char line[384];
+  char line[512];
   snprintf(line, sizeof line,
            "enabled=%u started=%u if_up=%u link=%u oper_mode=%u sync=%u chan_cnt=%u ch0=%u "
            "peers=%u tx=%u tx_drop=%u rx=%u rx_drop=%u af_rx=%u af_drop=%u iouc_clients=%u "
-           "iouc_ev=%u bt_coex=%u mac=%02x:%02x:%02x:%02x:%02x:%02x",
+           "iouc_ev=%u bt_coex=%u sleeps=%u resumes=%u restored=%u restore_err=%u station_ready=%u control_ready=%u mac=%02x:%02x:%02x:%02x:%02x:%02x",
            1u, static_cast<unsigned>(__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE)),
            up, link, mode, sync, channels, firstChannel, static_cast<unsigned>(status.peer_count),
            __atomic_load_n(&gAwdlTxCount, __ATOMIC_RELAXED),
@@ -523,6 +540,12 @@ int awdlDiagSysctl SYSCTL_HANDLER_ARGS {
            __atomic_load_n(&gAwdlAfRxCount, __ATOMIC_RELAXED),
            __atomic_load_n(&gAwdlAfRxDrop, __ATOMIC_RELAXED),
            clients, events, __atomic_load_n(&gAwdlBtCoexActive, __ATOMIC_RELAXED),
+           __atomic_load_n(&gAwdlSleepCount, __ATOMIC_RELAXED),
+           __atomic_load_n(&gAwdlResumeCount, __ATOMIC_RELAXED),
+           __atomic_load_n(&gAwdlRestored, __ATOMIC_RELAXED),
+           __atomic_load_n(&gAwdlRestoreErr, __ATOMIC_RELAXED),
+           __atomic_load_n(&gStationReady345, __ATOMIC_RELAXED),
+           __atomic_load_n(&gControlReady345, __ATOMIC_RELAXED),
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   return sysctl_handle_string(oidp, line, sizeof line, req);
 }
@@ -542,11 +565,53 @@ extern "C" void xuanyuan_wifi_awdl_sleep_quiesce(void) {
   xuanyuan_wifi_awdl_radio_power(0);
 }
 
+// A client can bind after the initial IFF_UP was cleared but before
+// the first power cycle. Restore only the administrative flag, never link.
+extern "C" void xuanyuan_wifi_awdl_client_ready(void) {
+  if (!__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE)) return;
+  IOLockLock(gAwdlLock);
+  ifnet_t ifp = xuanyuan_awdl_ifnet();
+  const bool awake = gAwdlState && gAwdlState->power_on &&
+      !gAwdlState->sleeping && !gAwdlSuspended &&
+      gAwdlState->oper_mode != SHENG_AWDL_OPER_MODE_SUSPENDED;
+  IOLockUnlock(gAwdlLock);
+  if (!awake || !ifp || ifp != xuanyuan_awdl_ifnet() || (ifnet_flags(ifp) & IFF_UP)) return;
+  const int rc = ifnet_set_flags(ifp, IFF_UP, IFF_UP);
+  if (!rc && (ifnet_flags(ifp) & IFF_UP))
+    __atomic_add_fetch(&gAwdlRestored, 1u, __ATOMIC_RELAXED);
+  else
+    __atomic_add_fetch(&gAwdlRestoreErr, 1u, __ATOMIC_RELAXED);
+}
+
+extern "C" void xuanyuan_wifi_awdl_station_ready(void) {
+  __atomic_add_fetch(&gStationReady345, 1u, __ATOMIC_RELAXED);
+  xuanyuan_wifi_awdl_client_ready();
+}
+
 extern "C" void xuanyuan_wifi_awdl_radio_power(int on) {
   if (!__atomic_load_n(&gAwdlStarted, __ATOMIC_ACQUIRE)) return;
   IOLockLock(gAwdlLock);
+  ifnet_t ifp = xuanyuan_awdl_ifnet();
+  if (!on && !gAwdlSuspended) {
+    gAwdlSuspended = true;
+    __atomic_add_fetch(&gAwdlSleepCount, 1u, __ATOMIC_RELAXED);
+  }
+  const bool resume = on && gAwdlSuspended;
+  if (resume) {
+    gAwdlSuspended = false;
+    __atomic_add_fetch(&gAwdlResumeCount, 1u, __ATOMIC_RELAXED);
+  }
   sheng_awdl_handle_radio_power(gAwdlState, &kAwdlOps, on);
+  const bool restore = on && gAwdlState && gAwdlState->power_on &&
+      !gAwdlState->sleeping && !gAwdlSuspended;
   IOLockUnlock(gAwdlLock);
+  if (restore && ifp && ifp == xuanyuan_awdl_ifnet() && !(ifnet_flags(ifp) & IFF_UP)) {
+    const int rc = ifnet_set_flags(ifp, IFF_UP, IFF_UP);
+    if (!rc && (ifnet_flags(ifp) & IFF_UP))
+      __atomic_add_fetch(&gAwdlRestored, 1u, __ATOMIC_RELAXED);
+    else
+      __atomic_add_fetch(&gAwdlRestoreErr, 1u, __ATOMIC_RELAXED);
+  }
   if (!on) clearAwdlNodes();
 }
 
@@ -598,6 +663,8 @@ extern "C" void xuanyuan_wifi_awdl_start(const uint8_t primary_mac[6]) {
   }
   nw_wifi_awdl_set_events(&kAwdlDriverEvents);
   __atomic_store_n(&gAwdlStarted, true, __ATOMIC_RELEASE);
+  // Complete the attachment if an early client arrived before publication.
+  xuanyuan_wifi_awdl_client_ready();
 #if XNU_KERNEL_PRIVATE
   sysctl_register_oid(&sysctl__kern_xuanyuan_awdl_diag);
 #endif

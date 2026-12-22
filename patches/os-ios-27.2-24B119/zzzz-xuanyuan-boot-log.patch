@@ -878,11 +878,13 @@ diff --git a/bsd/kern/kern_descrip.c b/bsd/kern/kern_descrip.c
 index 8adfaf2..d014af6 100644
 --- a/bsd/kern/kern_descrip.c
 +++ b/bsd/kern/kern_descrip.c
-@@ -87,6 +87,9 @@
+@@ -87,6 +87,11 @@
  #include <sys/stat.h>
  #include <sys/ioctl.h>
  #include <sys/fcntl.h>
++#ifndef kprintf
 +extern void kprintf(const char *fmt, ...);
++#endif
 +extern void absolutetime_to_nanoseconds(uint64_t, uint64_t *);
 +static unsigned xy_sig_phase_n;
  #include <sys/fsctl.h>
@@ -925,11 +927,13 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index 5a7f6fe..c6e848e 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -389,6 +389,17 @@ struct exec_port_actions {
+@@ -389,6 +389,19 @@ struct exec_port_actions {
  };
  
  struct image_params;    /* Forward */
++#ifndef kprintf
 +extern void kprintf(const char *fmt, ...);
++#endif
 +static unsigned xy_exec_n, xy_spawn_n;
 +extern unsigned long long xuanyuan_p1_last_block(void);
 +extern unsigned xuanyuan_p1_block_n(void);
@@ -1105,11 +1109,13 @@ index b1ac3ad..b403c6d 100644
  	return exit1_internal(p, rv, retval, FALSE, TRUE, 0);
  }
  
-@@ -1837,6 +1841,7 @@ _proc_is_fatal_reason(os_reason_t reason)
+@@ -1837,6 +1841,9 @@ _proc_is_fatal_reason(os_reason_t reason)
  	return true;
  }
  
++#ifndef kprintf
 +extern void kprintf(const char *fmt, ...);
++#endif
  static TUNABLE(bool, panic_on_crash_disabled, "panic_on_crash_disabled", false);
  
  static bool

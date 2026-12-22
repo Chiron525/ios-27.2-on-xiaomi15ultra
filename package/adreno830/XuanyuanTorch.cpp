@@ -47,6 +47,8 @@ struct Torch {
     uint8_t revision, alarmSubtype, alarmStatus;
     uint8_t timer0, timer3, ires, origTimer0, origTimer3, origIres;
     uint64_t deadline;
+    uint32_t trip, tripAlarm;
+    uint32_t verifyFail;
     bool offPending;
     bool quiesced;
 } torch;
@@ -56,7 +58,10 @@ uint32_t waitStatus(volatile uint32_t *r)
 {
     for (unsigned i = 0; i < 2000; ++i) {
         const uint32_t status = r[0x08 / 4];
-        if (status & 1u) return status;
+        if (status & 1u) {
+            __asm__ volatile("dsb sy" ::: "memory");
+            return status;
+        }
         IODelay(1);
     }
     return 0;
@@ -76,6 +81,7 @@ bool readReg(uint32_t apid, uint32_t reg, uint8_t &value)
         __asm__ volatile("dsb sy" ::: "memory");
         if ((waitStatus(r) & 0xfu) != 1u) continue;
         value = uint8_t(r[0x18 / 4]);
+        __asm__ volatile("dsb sy" ::: "memory");
         ok = true;
         break;
     }
@@ -125,6 +131,8 @@ bool writeVerified(uint32_t reg, uint8_t value)
         IOSleep(1);
         if (readFlash(reg, actual) && actual == value) return true;
     }
+    if (!torch.verifyFail) torch.verifyFail = reg;
+    kprintf("XGPU XTORCH VERIFY_FAIL reg=0x%x lit=%u\n", reg, torch.state.lit);
     torch.state.broken = 1;
     return false;
 }
@@ -152,7 +160,9 @@ bool refreshSafety()
             (torch.alarmSubtype == 0x08 ? torch.alarmStatus & 3u : (torch.alarmStatus >> 4) & 7u);
         s.temp_cc = xuanyuan_batt_diag ? int32_t(xuanyuan_batt_diag[7]) : 0;
         s.overheated = (s.st2 & 0x30u) || (alarmOK && s.alarm_stage) || s.temp_cc >= 4500;
-        if (!alarmTypeOK || s.st1 || (s.st2 & 0x31u) || (s.rt & 1u) || s.overheated)
+        // Reject any nonzero STATUS2, including low supply, input-current
+        // limits and boost thermal flags. Missing battery telemetry is unsafe.
+        if (!alarmTypeOK || s.st1 || s.st2 || (s.rt & 1u) || s.overheated || s.temp_cc <= 0)
             return false;
         if (ok && alarmOK) return true;
         // Retry incomplete safety reads while the watchdog still permits operation.
@@ -199,6 +209,23 @@ bool powerDown()
 
 bool powerOn(uint8_t code)
 {
+    // Keep module setup stable during live changes. Any difference or
+    // incomplete read fails closed through the original powerDown path.
+    if (torch.state.lit) {
+        uint8_t a, b, t0, t3, resolution;
+        if (!readFlash(kStrobe0, a) || !readFlash(kStrobe3, b) ||
+            ((a | b) & 0x74u) ||
+            !readFlash(kTimer0, t0) || t0 != (torch.origTimer0 & ~0x80u) ||
+            !readFlash(kTimer3, t3) || t3 != (torch.origTimer3 & ~0x80u) ||
+            !readFlash(kResolution, resolution) || resolution != (torch.origIres | 0x09u) ||
+            !refreshOutputs() || torch.state.mod_en != 0x80u || torch.state.led_en != 0x09u ||
+            torch.state.it0 != torch.state.code || torch.state.it3 != torch.state.code ||
+            mach_absolute_time() >= torch.deadline) return false;
+        return writeVerified(kCurrent0, code) && writeVerified(kCurrent3, code) &&
+               refreshSafety() && refreshOutputs() && torch.state.mod_en == 0x80u &&
+               torch.state.led_en == 0x09u && torch.state.it0 == code && torch.state.it3 == code &&
+               mach_absolute_time() < torch.deadline;
+    }
     uint8_t strobe0, strobe3;
     if (!(readFlash(kStrobe0, strobe0) && readFlash(kStrobe3, strobe3) &&
           writeVerified(kStrobe0, strobe0 & ~0x74u) && writeVerified(kStrobe3, strobe3 & ~0x74u) &&
@@ -217,6 +244,28 @@ bool powerOn(uint8_t code)
         torch.state.it0 == code && torch.state.it3 == code;
 }
 
+// Every live status read must act on the same safety decision as the
+// watchdog. Caller holds torch.lock. Never wait for a second alarm sample.
+void monitorSafetyLocked()
+{
+    auto &s = torch.state;
+    if (torch.offPending) {
+        powerDown();
+        return;
+    }
+    const bool safe = refreshSafety();
+    if (!s.lit) return;
+    if (!safe) {
+        torch.trip = (s.st1 << 16) | (s.st2 << 8) | s.rt;
+        torch.tripAlarm = s.alarm_stage;
+        ++s.faults;
+        powerDown();
+    } else if (mach_absolute_time() >= torch.deadline) {
+        ++s.timeouts;
+        powerDown();
+    }
+}
+
 void watchdog(void *, wait_result_t)
 {
     thread_set_thread_name(current_thread(), "xuanyuan-torch");
@@ -230,15 +279,7 @@ void watchdog(void *, wait_result_t)
             IOLockLock(lock);
             continue;
         }
-        if (torch.offPending) {
-            powerDown();
-        } else if (!refreshSafety()) {
-            ++torch.state.faults;
-            powerDown();
-        } else if (mach_absolute_time() >= torch.deadline) {
-            ++torch.state.timeouts;
-            powerDown();
-        }
+        monitorSafetyLocked();
         if (torch.state.lit || torch.offPending) {
             uint64_t deadline;
             clock_interval_to_deadline(kWatchdogMs, kMs, &deadline);
@@ -301,26 +342,40 @@ void probe()
 int stateSysctl SYSCTL_HANDLER_ARGS
 {
     XuanyuanTorchState s{};
-    uint32_t timer0 = 0, timer3 = 0, ires = 0;
+    uint32_t timer0 = 0, timer3 = 0, ires = 0, trip = 0, tripAlarm = 0;
+    uint32_t failReg = 0;
+    bool darkRead = false;
     auto *lock = __atomic_load_n(&publishedLock, __ATOMIC_ACQUIRE);
     if (lock) {
         IOLockLock(lock);
-        refreshSafety();
+        monitorSafetyLocked();
+        // Read the actual outputs for every dark snapshot. Never infer dark
+        // from cached values, and never start a new load after a mismatch.
+        if (torch.state.ready && torch.state.writable && !torch.state.lit &&
+            !torch.offPending && !torch.quiesced) {
+            const auto &out = torch.state;
+            darkRead = refreshOutputs() && !out.mod_en && !out.led_en && !out.it0 && !out.it3;
+            if (!darkRead) torch.state.broken = 1;
+        }
+        if (torch.offPending) thread_wakeup(&torch);
+        failReg = torch.verifyFail;
         s = torch.state;
         if (torch.quiesced) s.writable = 0;
         timer0 = torch.timer0;
         timer3 = torch.timer3;
         ires = torch.ires;
+        trip = torch.trip;
+        tripAlarm = torch.tripAlarm;
         IOLockUnlock(lock);
     }
     char line[512];
     snprintf(line, sizeof(line),
              "found=%u apid=%u owner=%u type=0x%02x sub=0x%02x ready=%u writable=%u lit=%u level=%u ma=%u code=%u "
              "mod=0x%02x en=0x%02x it0=0x%02x it3=0x%02x st1=0x%02x st2=0x%02x rt=0x%02x tmr0=0x%02x tmr3=0x%02x "
-             "ires=0x%02x alarm=0x%02x temp_cc=%d overheated=%u broken=%u sets=%u faults=%u timeouts=%u",
+             "ires=0x%02x alarm=0x%02x temp_cc=%d overheated=%u broken=%u sets=%u faults=%u timeouts=%u wd_trip=0x%06x wd_alarm=0x%02x dark_read=%u fail_reg=0x%02x",
              s.found, s.apid, s.owner, s.type, s.subtype, s.ready, s.writable, s.lit, s.level, s.ma, s.code,
              s.mod_en, s.led_en, s.it0, s.it3, s.st1, s.st2, s.rt, timer0, timer3, ires, s.alarm_stage,
-             s.temp_cc, s.overheated, s.broken, s.sets, s.faults, s.timeouts);
+             s.temp_cc, s.overheated, s.broken, s.sets, s.faults, s.timeouts, trip, tripAlarm, unsigned(darkRead), failReg);
     return sysctl_handle_string(oidp, line, sizeof(line), req);
 }
 
@@ -372,13 +427,22 @@ extern "C" int xuanyuan_torch_set_level(uint32_t permille, uint32_t *applied_out
     IOLockLock(lock);
     auto &s = torch.state;
     int rc = 0;
-    if (!s.ready || !s.writable || s.broken || torch.quiesced) {
+    if (!s.ready || !s.writable || torch.quiesced || (s.broken && permille)) {
         rc = ENXIO;
     } else if (!permille) {
         if (!powerDown()) rc = EIO;
+    } else if (s.faults || s.timeouts || torch.offPending) {
+        // Latch every protection trip until reboot. A later brightness event
+        // must never re-energize the LEDs. The zero-level path stays available.
+        if (s.lit || torch.offPending) powerDown();
+        rc = EIO;
     } else if (!refreshSafety() || (s.lit && mach_absolute_time() >= torch.deadline)) {
         if (s.lit && mach_absolute_time() >= torch.deadline) ++s.timeouts;
-        else ++s.faults;
+        else {
+            torch.trip = (s.st1 << 16) | (s.st2 << 8) | s.rt;
+            torch.tripAlarm = s.alarm_stage;
+            ++s.faults;
+        }
         if (s.lit) powerDown();
         rc = EBUSY;
     } else {
@@ -393,6 +457,11 @@ extern "C" int xuanyuan_torch_set_level(uint32_t permille, uint32_t *applied_out
             s.ma = (code + 1u) * 5u;
             logSet(0);
         } else {
+            kprintf("XGPU XTORCH ON_FAIL lit=%u broken=%u st1=%x st2=%x rt=%x alarm=%x mod=%x led=%x it0=%x it3=%x\n",
+                    s.lit, s.broken, s.st1, s.st2, s.rt, s.alarm_stage, s.mod_en, s.led_en, s.it0, s.it3);
+            // Save the last sampled trip before shutdown can replace evidence.
+            torch.trip = (s.st1 << 16) | (s.st2 << 8) | s.rt;
+            torch.tripAlarm = s.alarm_stage;
             s.broken = 1;
             ++s.faults;
             powerDown();
@@ -415,7 +484,8 @@ extern "C" void xuanyuan_torch_get_state(XuanyuanTorchState *out)
         return;
     }
     IOLockLock(lock);
-    refreshSafety();
+    monitorSafetyLocked();
+    if (torch.offPending) thread_wakeup(&torch);
     *out = torch.state;
     if (torch.quiesced) out->writable = 0;
     IOLockUnlock(lock);

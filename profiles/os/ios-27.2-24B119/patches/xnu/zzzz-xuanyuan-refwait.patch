@@ -32,8 +32,10 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index c6e848e..3cba0d2 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -392,6 +392,9 @@ struct image_params;    /* Forward */
+@@ -392,8 +392,11 @@ struct image_params;    /* Forward */
+ #ifndef kprintf
  extern void kprintf(const char *fmt, ...);
+ #endif
  static unsigned xy_exec_n, xy_spawn_n;
  extern unsigned long long xuanyuan_p1_last_block(void);
 +extern int xuanyuan_p1_refwait_pid(void);

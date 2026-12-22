@@ -289,16 +289,25 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
             smmu_sources = [audit_source if path.name == audit_source.name else path for path in smmu_sources]
         paths.extend(smmu_sources)
 
+    clang_bin_dir = (
+        Path(os.environ['UNIXNU_ARM64E_CLANG']).resolve().parent
+        if os.environ.get('UNIXNU_ARM64E_CLANG') else None
+    )
+    tc_llvm_bin = Path(os.environ.get('UNIXNU_TOOLCHAIN', '/opt/unixnu-linux')) / 'llvm/bin'
     llvm_objcopy = resolve_tool(
         'LLVM_OBJCOPY', args.llvm_objcopy,
-        [*( [args.repo / 'clang-ptrauth/build/bin/llvm-objcopy'] if args.repo else [] ),
+        [*( [clang_bin_dir / 'llvm-objcopy'] if clang_bin_dir else [] ),
+         *( [args.repo / 'clang-ptrauth/build/bin/llvm-objcopy'] if args.repo else [] ),
+         tc_llvm_bin / 'llvm-objcopy',
          '/opt/unixnu-linux/llvm/bin/llvm-objcopy',
          'llvm-objcopy'],
         'llvm-objcopy',
     )
     ar_tool = resolve_tool(
         'AR', args.ar,
-        ['/opt/unixnu-linux/CommandLineTools/usr/bin/ar',
+        [*( [clang_bin_dir / 'llvm-ar'] if clang_bin_dir else [] ),
+         tc_llvm_bin / 'llvm-ar',
+         '/opt/unixnu-linux/CommandLineTools/usr/bin/ar',
          '/opt/unixnu-linux/llvm/bin/llvm-ar',
          'llvm-ar', 'ar'],
         'ar / llvm-ar',

@@ -61,20 +61,17 @@ ios-27.2-on-xiaomi15ultra/
 │   └── XnuPrelink/fixtures/         # 24B119 Fileset 符号映射元数据（fileset-24B119-symbols.json）
 ├── dts/
 │   └── xuanyuan.dts                 # 小米 15 Ultra SM8750 设备树
-├── package/
-│   ├── 24b119-adapters/             # 板级适配驱动（GNSS/基带/IPA/USB-C Gen2/触控/背光/电池/按键/GPU 探针）
-│   ├── audio-adsp/                  # ADSP 音频、TAS25xx 功放、麦克风、马达、手电筒、SSC 传感器
-│   ├── adreno830/                   # Adreno 830 内核驱动（含 NativeAdrenoPublish 准入保护、2 GiB NativeAdrenoMemory、A830Dcvs、XuanyuanCpuFreq、gpu-inputs 生成器）
-│   ├── display/                     # Wave 80 120Hz 软件打断动画显示驱动（NativeLegacyDisplay.cpp）
-│   └── storage-ufs/                 # 完全自包含的 Wave 80 UFS 存储驱动（DadaUfs.cpp、XuanyuanStorageStart.cpp、SourceRootBinding.cpp、smmu-4k/ArmSmmu4K*.c、build-storage-archive.py）
 ├── package/                         # 自包含开源驱动源码包
-│   ├── 24b119-adapters/             # 24B119 XNU 内核适配层（显示/背光/触控/按钮/基带/存储/USB-C）
+│   ├── 24b119-adapters/             # 24B119 XNU 内核适配层（显示/背光/触控/按键/基带/存储/USB-C/GPU 探针）
+│   ├── adreno830/                   # Adreno 830 GPU（2 GiB VRAM、A830Dcvs、XuanyuanCpuFreq、无 runtime.dtb 的 gpu-inputs、build_adreno830_wave80.py）
+│   ├── ath12k-wifi/                 # WCN7880 Peach / 24B119 Wi-Fi 补丁与无硬编码构建脚本（build_ath12k_24B119.py）
+│   ├── audio-adsp/                  # ADSP 音频、TAS25xx 功放、麦克风、马达、手电筒、SSC 传感器
+│   ├── display/                     # Wave 80 120Hz 软件打断动画显示驱动（NativeLegacyDisplay.cpp + NativeGpuTrace.h）
+│   ├── qca-bluetooth/               # QcaBluetooth 24B119 参数化构建脚本（build_bt_24b119.py）
 │   ├── qcom-baseband/               # 开源 QcomBaseband 内核驱动与 IPA v5.5 桥接源码（BSD-2-Clause，上游 Trogdor-ipadOS）
-│   ├── xuanyuan-baseband/           # 开源基带用户态桥接源码与无硬编码构建脚本（build_baseband_wave77.py）
-│   ├── storage-ufs/                 # 自包含 Wave 80 UFS 存储归档源码与 build-storage-archive.py
-│   ├── adreno830/                   # Adreno 830 GPU / 24B119 共享着色器与 gpu-inputs
-│   ├── audio-adsp/                  # ADSP / Audio 适配源码
-│   └── display/                     # NativeLegacyDisplay（120Hz DRR 保活）
+│   ├── storage-ufs/                 # 自包含 Wave 80 UFS 存储归档源码（DadaUfs/XuanyuanStorageStart/smmu-4k）与 build-storage-archive.py
+│   └── xuanyuan-baseband/           # 开源基带用户态桥接源码与无硬编码构建脚本（build_baseband_wave77.py）
+├── uefi/                            # 纯文本 Mu/EDK2 xuanyuanPkg 板级配置与驱动源码（不含二进制 .aml/.dtb）
 ├── patches/
 │   ├── unixnu-upstream/             # 基于 UniXNU 8542980d 的宿主机脚本与预链接叠加补丁（unixnu-24b119-host-overlay.patch）
 │   ├── xnu-12377/                   # 设备级 XNU 补丁（series）
@@ -84,6 +81,7 @@ ios-27.2-on-xiaomi15ultra/
 │   ├── wave80-darwinboot/           # Wave 80 ESP 驻留 16 GiB DarwinBoot.efi 源码（WindowSize.h + DarwinBoot.c）
 │   └── adreno-metal/                # AdrenoMetal 24B119 叠加补丁（XR10/旋转着色器、WC 回退、Wave 79c iOS 共享系统着色器缓存）
 ├── userland/
+│   ├── appsync/                     # AppSync_24B119.m（24B119 installd 签名绕过开源源码）
 │   ├── gnssd/                       # xuanyuan-gnssd（Wave 78/79c 双/三频 QMI_LOC -> CoreLocation 守护进程）
 │   ├── sensors-bridge/              # SensorsBridge（ADSP SSC -> CoreMotion/指南针/气压计）
 │   ├── torch-bridge/                # TorchBridge（控制中心手电筒桥接）
@@ -92,7 +90,7 @@ ios-27.2-on-xiaomi15ultra/
 ├── scripts/
 │   ├── README.md                    # 从零构建脚本 vs 历史增量回归脚本区分指南
 │   ├── build_from_scratch_wave80_12g.sh # 推荐：零历史 esp.img 依赖的 Wave 80 (12 GiB) 从零构建与 ESP 打包入口
-│   ├── data/                        # 24B119 IOAccelerator ABI 描述（ioaccelerator-base-abi-24B119.json）
+│   ├── data/                        # 24B119 IOAccelerator ABI 描述（ioaccelerator-base-abi-24B119.json）与 44 组件闭包符号映射表（fileset-24B119-closure-symbols.json）
 │   ├── policies/ios-27.2-24B119/    # 24B119 prelink 回归策略与 OS/SystemOS verification.json 元数据（不含私有 trusted-key.bin）
 │   ├── relocate-*.py / patch_adt_*.py # Mach-O __KLDDATA 重定位工具与完整 24B119->Wave 80 ADT 补丁链
 │   └── build_boot386..394*          # 归档的本地增量回归构建脚本（仅供审计参考）
@@ -115,8 +113,8 @@ ios-27.2-on-xiaomi15ultra/
    > **关于 `esp.img` 与 `trusted-key.bin` 的合规说明**：
    > - 根据上游 [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CONTRIBUTING.md)（`Private blobs` 条款），**严禁向 Git 仓库提交任何 `esp.img`**（内含 Apple 预链接 `kernelcache`、`StaticTrustCache` 与 `DeviceTree`）。
    > - 同样根据 UniXNU VerifiedRoot 规范，`trusted-key.bin`（395 字节 `VROOTKEY` 设备主锚点）和 `manifest.header.bin` 属于**设备私有签名锚点**，绝不入库；仓库仅保留公开的 `scripts/policies/ios-27.2-24B119/{OS,SystemOS}/verification.json` 元数据，每位构建者在本地通过上游 `scripts/make-root-policies.py` 对自己合法提取的 `OS`/`SystemOS` 镜像签发生成。
-   > - 关于 **24B119 内核扩展预链接符号映射（`--fileset-reference`）与子模块叠加补丁**：`patches/unixnu-upstream/` 已提供面向锁定子模块的 `xnuprelink-24b119-overlay.patch`（`kits/XnuPrelink` `440589b0`，含 T8160 ISA 重写、`returns_direct_address` 与 24B119 符号匹配）和 `armcpu-sm8750-overlay.patch`（`drivers/ArmCpu` `5f370269`，SM8750 SPI-IPI 启动配置）；`profiles/os/ios-27.2-24B119/profile.toml` 与 `scripts/prelink_wave80_24b119.py` 完整覆盖 44 组件闭包（含 `IONetworkingFamily` 与 USB Device `AppleUSBXDCI`/`AppleUSBDeviceMux`），0 缺失，仅保留 `com.apple.security.Image4` 的 4 个预期基线 panic stub，**无需也不应上传 2.6 MB 的 `kernel-base.map.json` 构建产物**。
-   > - 关于 **内核归档链接顺序（`libNativeLegacyDisplay.late.a` 统一打包架构）**：`scripts/build_from_scratch_wave80_12g.sh` 严格按 **bootstrap → `libXuanyuanStorage.a` + `libQcomBaseband.a` + `libAdreno830.late.a` → `RELEASE` `fileset-reference`（提供 168-slot `IOService` ABI）→ `package/24b119-adapters/build-adapters.py`（自动将显示/HID/触控/背光/电池/USB DWC3/Modem/GPS 与 `libAdreno830.late.a` 合并为 `tree/build/native-legacy-display/libNativeLegacyDisplay.late.a`）→ XNU 正式链接 + 两段式预链接** 顺序执行，因此 `defconfig` 仅需 `CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y` 与 `XY_STORAGE_ARCHIVE`。
+   > - 关于 **24B119 内核扩展预链接符号映射（`--fileset-reference`）、子模块叠加补丁与后处理收尾（关键）**：`patches/unixnu-upstream/` 已提供面向锁定子模块的 `xnuprelink-24b119-overlay.patch`（`kits/XnuPrelink` `440589b0`，含 T8160 ISA 重写、`returns_direct_address` 与 24B119 符号匹配）和 `armcpu-sm8750-overlay.patch`（`drivers/ArmCpu` `5f370269`，含全部 6 个 `armcpu_spi_*_owned` 接口）；`scripts/prelink_wave80_24b119.py` 完整执行两段式预链接（44 组件闭包、0 缺失、4 个 Image4 基线 stub）并**自动完成 Boot 394 必需的后处理步骤**：(1) 调用 `scripts/mark.py` 注入 `audit-image4-24B119.json` 陷阱、50ms UFS 唤醒稳定 cave 与 panic/WDT caves；(2) 同步 `com.apple.kernel` 的 `cpusubtype` 为 `0xc0000002` 以匹配集合根头；(3) 将 `__PRELINK_INFO` 中 `AppleARMCPU` 的 `IONameMatch` 从 `cpu` 修补为 `xpu`（否则苹果自带 `AppleARMCPU` 会抢占 `/cpus/cpu0` 导致绿条后卡死）；(4) 运行 `DarwinBoot/Test/test-kernel-parser.py` 校验最终 `kernel.macho`。**无需也不应上传 2.6 MB 的 `kernel-base.map.json` 构建产物**。
+   > - 关于 **内核归档链接顺序（`libNativeLegacyDisplay.late.a` 统一打包架构）**：`scripts/build_from_scratch_wave80_12g.sh` 自动导出 `linux_env` / `version_env`，严格按 **bootstrap → `libXuanyuanStorage.a` + `libQcomBaseband.a` + `libAdreno830.late.a` → 非 LTO `RELEASE` `fileset-reference`（默认不依赖 `libLTO.so`，可设 `FILESET_REF_LTO=1` 启用 LTO）→ `package/24b119-adapters/build-adapters.py`（无 Wi-Fi 头文件时自动退回弱桩以支持纯 GPU 构建，合并 `libAdreno830.late.a` 输出 `libNativeLegacyDisplay.late.a`）→ XNU 正式链接 + 两段式预链接与后处理 → 12 GiB ADT + `checkpoint.txt` + 128 MiB `esp.img`** 执行。
    > - 关于 **外设组件匹配版本与符号规则**：
    >   - **蓝牙（`QcaBluetooth`）**：匹配上游提交 `a47409377c4f150fa8a92e5c6199a1c9bb376e2b`（包含 `include/qbt.h` 中的 `struct qbt_audio_stats` 与 `qbt_stats.audio`）。
    >   - **Wi-Fi（`Ath12kWifi`）**：头文件 `ATH12K_INCLUDE` 须与 `ATH12K_ARCHIVE` 成对提供（`XY_ENABLE_AWDL=1` 时一并启用 `XuanyuanWifiAwdl.cpp`）；基线提交为 `84e02e0`，链接归档经 `llvm-objcopy --redefine-syms` 将非白名单符号统一加 `_nwk` 前缀（保留 37 个 `_nw_*` / `_nw_control_*` 公开符号）。若全量链接触发 `Native code would collide with collection data`，请将 `libAth12kWifi.a` 编译优化改为 `-Oz` 以收紧原生 `__TEXT_EXEC` 体积。

@@ -1,0 +1,16 @@
+{
+  "chained_fixups": [
+    {
+      "pointer_slot": "0xfffffe000848cde8"
+    },
+    {
+      "pointer_slot": "0xfffffe000848cdf0"
+    },
+    {
+      "pointer_slot": "0xfffffe000848cdf8"
+    },
+    {
+      "pointer_slot": "0xfffffe000848ce00"
+    }
+  ]
+}

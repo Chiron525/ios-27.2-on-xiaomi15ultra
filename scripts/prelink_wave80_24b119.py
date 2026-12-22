@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Clean-room, parameterized two-pass 24B119 prelink helper for Xiaomi 15 Ultra (xuanyuan).
+"""Clean-room, parameterized two-pass 24B119 prelink & post-prelink binary finalizer for Xiaomi 15 Ultra (xuanyuan).
 
-Runs UniXNU kits/XnuPrelink/emit_prelink.py in two passes:
+Steps performed:
   Pass 1: resolves the base 24B119 closure against the RELEASE fileset-reference kernel.
-  Pass 2: injects the verified 24B119 IONetworkingFamily (20 + 1 override) and USB Device (2)
-          imports, emits the final prelinked kernel.macho, and verifies:
-            - 44 retained components (or 40 when --no-usb-device is passed)
-            - missing == {} and mapping_complete == True
-            - only the 4 expected com.apple.security.Image4 baseline panic stubs
-            - every IONetworkingFamily and USB Device pointer fixup target in the output image.
+  Pass 2: injects the verified 24B119 IONetworkingFamily (20 + 1 override), USB Device (2),
+          and compiler-independent fallback mappings, emits the prelinked kernel.macho, and
+          verifies closure, fixups, missing == {}, and the 4 Image4 stubs.
+  Post-1: runs scripts/mark.py with the 4 Image4 pointer-slot audit + wake-settle-50ms.S +
+          generated panic-timing.S / trap-timing.S / rtclock-wdt-v4.S caves.
+  Post-2: syncs com.apple.kernel Mach-O cpusubtype to match the collection root (0xc0000002)
+          so DarwinBoot ParseKernel loads it cleanly.
+  Post-3: patches AppleARMCPU IONameMatch `cpu` -> `xpu` in __PRELINK_INFO so ArmCpu owns
+          /cpus/cpu0 (preventing a post-green-bar DarwinEnter hang).
+  Post-4: validates the final kernel.macho with DarwinBoot/Test/test-kernel-parser.py.
 """
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
+import tempfile
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 BASE_PRELINK_ROOTS = [
     "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
@@ -125,9 +134,9 @@ BASELINE_IMAGE4_STUBS = {
 }
 
 
-def run(cmd):
+def run(cmd, env=None):
     print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run([str(c) for c in cmd], check=True)
+    subprocess.run([str(c) for c in cmd], env=env, check=True)
 
 
 def parse_args():
@@ -138,7 +147,260 @@ def parse_args():
     p.add_argument("--fileset-reference", type=Path, required=True, help="RELEASE mach.release.bcm2837.unstripped.noctf")
     p.add_argument("--output", type=Path, required=True, help="Output prelinked kernel.macho path")
     p.add_argument("--no-usb-device", action="store_true", help="Exclude USB Device kext roots (40-component closure)")
+    p.add_argument("--wdt-seconds", type=int, default=840, help="RTClock watchdog return timeout in seconds (default 840)")
+    p.add_argument("--permanent", action="store_true", help="Disable RTClock watchdog auto-reboot (nop branch)")
+    p.add_argument(
+        "--audit-json",
+        type=Path,
+        default=REPO_ROOT / "scripts/policies/ios-27.2-24B119/audit-image4-24B119.json",
+        help="Image4 4-slot pointer audit JSON for mark.py",
+    )
+    p.add_argument(
+        "--mark-script",
+        type=Path,
+        default=REPO_ROOT / "scripts/mark.py",
+        help="Path to scripts/mark.py",
+    )
+    p.add_argument(
+        "--wake-settle-asm",
+        type=Path,
+        default=REPO_ROOT / "scripts/caves/wake-settle-50ms.S",
+        help="Path to scripts/caves/wake-settle-50ms.S",
+    )
+    p.add_argument("--skip-mark", action="store_true", help="Skip mark.py diagnostic/WDT cave injection")
+    p.add_argument("--skip-parser-test", action="store_true", help="Skip DarwinBoot test-kernel-parser.py validation")
+    p.add_argument(
+        "--closure-symbols",
+        type=Path,
+        default=REPO_ROOT / "scripts/data/fileset-24B119-closure-symbols.json",
+        help="Verified 24B119 44-component closure VA -> XNU symbol table for LTO/compiler-independent reconciliation",
+    )
     return p.parse_args()
+
+
+def finalize_marked_kernel(args, core: Path, native_kernel: Path, output: Path, report: dict, KcImage):
+    """Apply mark.py caves, sync com.apple.kernel cpusubtype, patch AppleARMCPU cpu->xpu, and validate."""
+    final_json = output.with_suffix(".json")
+
+    if not args.skip_mark:
+        native_img = KcImage(native_kernel.read_bytes())
+        syms = {name: va for va, names in native_img.symbols().items() for name in names}
+        seg_layout = report["statistics"]["segment_layout"]
+        text_delta = int(seg_layout["__TEXT_EXEC"]["new"], 16) - int(seg_layout["__TEXT_EXEC"]["old"], 16)
+        data_delta = int(seg_layout["__DATA"]["new"], 16) - int(seg_layout["__DATA"]["old"], 16)
+        print(f"Post-prelink segment deltas: __TEXT_EXEC={text_delta:#x} __DATA={data_delta:#x}", flush=True)
+
+        panic_prepare = syms["_xuanyuan_panic_prepare"] + text_delta
+        panic_delay = syms["_xuanyuan_panic_delay_ticks"] + data_delta
+        wdt_state = syms["_xuanyuan_wdt_state"] + data_delta
+        panic_sym = syms["_panic"]
+        trap_sym = syms["_panic_trap_to_debugger"]
+        rtclock_sym = syms["_rtclock_intr"]
+
+        hb = syms["__ZN12_GLOBAL__N_111hostBringUpEPPKc"]
+        iosleep = syms["_IOSleep"]
+        ufs_sites = []
+        for off in range(4, 0x1000, 4):
+            va = hb + off
+            w = struct.unpack("<I", native_img.read(va, 4))[0]
+            if (w & 0xFC000000) == 0x94000000:
+                imm = w & 0x03FFFFFF
+                if imm & 0x02000000:
+                    imm -= 0x04000000
+                if va + imm * 4 == iosleep:
+                    prev = struct.unpack("<I", native_img.read(va - 4, 4))[0]
+                    if prev == 0x52800640:  # mov w0, #50
+                        ufs_sites.append(va)
+        if len(ufs_sites) != 1:
+            raise SystemExit(f"Expected 1 UFS 50ms IOSleep site in hostBringUp, found {[hex(x) for x in ufs_sites]}")
+        ufs_sym = ufs_sites[0]
+
+        with tempfile.TemporaryDirectory(prefix="xuanyuan-caves-") as tmp:
+            caves = Path(tmp)
+            (caves / "panic-timing.S").write_text(f""".text
+.global _start
+_start:
+  mov x6, xzr
+  mov x5, x29
+  mov x4, x30
+  ldr x9, ={panic_prepare:#x}
+  blr x9
+  ldr x10, ={panic_delay:#x}
+  ldr x2, [x10]
+  cbz x2, 3f
+  isb
+  mrs x1, cntpct_el0
+  add x2, x1, x2
+2:
+  isb
+  mrs x1, cntpct_el0
+  cmp x1, x2
+  b.lo 2b
+3:
+  movz w0, #9
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+1:
+  wfe
+  b 1b
+.ltorg
+""", encoding="utf-8")
+
+            (caves / "trap-timing.S").write_text(f""".text
+.global _start
+_start:
+  mov x6, #1
+  mov x5, x29
+  mov x4, x30
+  ldr x9, ={panic_prepare:#x}
+  blr x9
+  ldr x10, ={panic_delay:#x}
+  ldr x2, [x10]
+  cbz x2, 3f
+  isb
+  mrs x1, cntpct_el0
+  add x2, x1, x2
+2:
+  isb
+  mrs x1, cntpct_el0
+  cmp x1, x2
+  b.lo 2b
+3:
+  movz w0, #9
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+1:
+  wfe
+  b 1b
+.ltorg
+""", encoding="utf-8")
+
+            (caves / "rtclock-wdt-v4.S").write_text(f""".text
+.global _start
+_start:
+  ldr x10, ={wdt_state:#x}
+  isb
+  mrs x12, cntpct_el0
+  ldr x13, [x10]
+  cbnz x13, 1f
+  str x12, [x10]
+  mov x13, x12
+1:
+  sub x14, x12, x13
+  ldr x15, ={args.wdt_seconds * 19200000}
+  cmp x14, x15
+  {"nop" if args.permanent else "b.hs 3f"}
+  ldr w14, [x10, #8]
+  add w14, w14, #1
+  str w14, [x10, #8]
+  tst w14, #0x3f
+  b.ne 2f
+  stp x0, x1, [sp, #-32]!
+  stp x2, x3, [sp, #16]
+  movz w0, #7
+  movk w0, #0x8600, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+  ldp x2, x3, [sp, #16]
+  ldp x0, x1, [sp], #32
+2:
+  .inst 0xd503237f
+  b target
+3:
+  movz w0, #9
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+4:
+  wfe
+  b 4b
+.ltorg
+""", encoding="utf-8")
+
+            marked_tmp = output.with_name(output.stem + "-marked-tmp.macho")
+            marked_tmp.unlink(missing_ok=True)
+            marked_tmp.with_suffix(".json").unlink(missing_ok=True)
+
+            mark_env = os.environ.copy()
+            mark_env["PYTHONPATH"] = f"{core / 'kits/XnuPrelink'}:{core / 'scripts'}"
+            run([
+                sys.executable, "-B", args.mark_script.resolve(),
+                output,
+                native_kernel,
+                args.audit_json.resolve(),
+                core / "scripts/patch-xnu-entry-probe.py",
+                marked_tmp,
+                "--trap-only",
+                "--cave-asm", args.wake_settle_asm.resolve(),
+                "--cave-at", f"{ufs_sym:#x}",
+                "--cave-asm", caves / "panic-timing.S",
+                "--cave-at", f"{panic_sym:#x}",
+                "--cave-asm", caves / "trap-timing.S",
+                "--cave-at", f"{trap_sym:#x}",
+                "--cave-asm", caves / "rtclock-wdt-v4.S",
+                "--cave-at", f"{rtclock_sym:#x}",
+            ], env=mark_env)
+
+            marked_tmp.replace(output)
+            marked_tmp.with_suffix(".json").replace(final_json)
+
+    # Sync com.apple.kernel cpusubtype to collection root (0xc0000002) for DarwinBoot ParseKernel
+    data = bytearray(output.read_bytes())
+    km_img = KcImage(bytes(data))
+    root_sub = struct.unpack_from("<I", data, 8)[0]
+    _, k_foff = km_img.entries["com.apple.kernel"]
+    k_sub = struct.unpack_from("<I", data, k_foff + 8)[0]
+    if k_sub != root_sub:
+        struct.pack_into("<I", data, k_foff + 8, root_sub)
+        print(f"Synced com.apple.kernel cpusubtype {k_sub:#x} -> {root_sub:#x} @ {k_foff + 8:#x}", flush=True)
+
+    # Patch AppleARMCPU IONameMatch cpu -> xpu so ArmCpu owns /cpus/cpu0
+    pos = data.find(b"<key>IOClass</key><string>AppleARMCPU</string>")
+    if pos == -1:
+        pos = data.find(b"<string>AppleARMCPU</string>")
+    if pos == -1:
+        raise SystemExit("AppleARMCPU not found in __PRELINK_INFO")
+    window = data[pos:pos + 4096]
+    sub = b"<key>IONameMatch</key><string>cpu</string>"
+    rel = window.find(sub)
+    if rel == -1:
+        sub = b"<string>cpu</string>"
+        rel = window.find(sub)
+    if rel == -1:
+        raise SystemExit("AppleARMCPU IONameMatch cpu not found in __PRELINK_INFO")
+    patch_off = pos + rel + sub.find(b"cpu")
+    if data[patch_off:patch_off + 3] != b"cpu":
+        raise SystemExit(f"Unexpected bytes at AppleARMCPU patch offset {patch_off:#x}")
+    data[patch_off:patch_off + 3] = b"xpu"
+    output.write_bytes(data)
+    print(f"Patched AppleARMCPU IONameMatch cpu->xpu @ {patch_off:#x}", flush=True)
+
+    if final_json.is_file():
+        mj = json.loads(final_json.read_text(encoding="utf-8"))
+        mj.setdefault("diagnostic_probe", {})["applearmcpu_ionamematch_patched"] = f"cpu->xpu @ {patch_off:#x}"
+        mj["diagnostic_probe"]["com_apple_kernel_cpusubtype"] = hex(root_sub)
+        mj["candidate_sha256"] = hashlib.sha256(bytes(data)).hexdigest()
+        final_json.write_text(json.dumps(mj, indent=2) + "\n", encoding="utf-8")
+
+    if not args.skip_parser_test:
+        parser_test = core / "drivers/DarwinBoot/Test/test-kernel-parser.py"
+        if not parser_test.is_file():
+            raise SystemExit(f"Missing DarwinBoot parser test: {parser_test}")
+        # test-kernel-parser.py compiles a host shared library using bare `clang`;
+        # prefer the system host compiler over any cross-only AArch64 clang earlier in PATH.
+        parser_env = os.environ.copy()
+        parser_env["PATH"] = f"/usr/bin:/bin:{parser_env.get('PATH', '')}"
+        run([sys.executable, "-B", parser_test, output], env=parser_env)
 
 
 def main():
@@ -218,6 +480,51 @@ def main():
 
     pairing = json.loads(base_map.read_text(encoding="utf-8"))
     k_syms = {name: va for va, names in kernel_img.symbols().items() for name in names}
+    closure_added = 0
+    closure_corrected = 0
+    if args.closure_symbols and args.closure_symbols.is_file():
+        cs = json.loads(args.closure_symbols.read_text(encoding="utf-8"))
+        for key, sym_name in cs.get("functions", {}).items():
+            if sym_name not in k_syms:
+                continue
+            nat_addr = k_syms[sym_name]
+            section = kernel_img.section(nat_addr)
+            if not section or section["segment"] != "__TEXT_EXEC":
+                continue
+            prev = pairing["functions"].get(key)
+            if prev is None:
+                pairing["functions"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "addend": 0, "how": "24b119-closure-fn",
+                }
+                closure_added += 1
+            elif prev.get("name") != sym_name:
+                pairing["functions"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "addend": 0, "how": "24b119-closure-fn-reconciled",
+                }
+                closure_corrected += 1
+        for key, sym_name in cs.get("data", {}).items():
+            if sym_name not in k_syms:
+                continue
+            nat_addr = k_syms[sym_name]
+            section = kernel_img.section(nat_addr)
+            if not section or section["segment"] == "__TEXT_EXEC":
+                continue
+            prev = pairing["data"].get(key)
+            if prev is None:
+                pairing["data"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "how": "24b119-closure-data",
+                }
+                closure_added += 1
+            elif prev.get("name") != sym_name:
+                pairing["data"][key] = {
+                    "native": hex(nat_addr), "name": sym_name, "how": "24b119-closure-data-reconciled",
+                }
+                closure_corrected += 1
+        if closure_added or closure_corrected:
+            print(
+                f"Reconciled 24B119 44-component closure map: added={closure_added}, corrected={closure_corrected}",
+                flush=True,
+            )
     for orig_addr, sym_name in NETWORK_IMPORTS_24B119.items():
         key = hex(orig_addr)
         nat_addr = k_syms[sym_name]
@@ -326,9 +633,13 @@ def main():
 
     for stale in (base_out, base_out.with_suffix(".json"), base_map):
         stale.unlink(missing_ok=True)
+
+    finalize_marked_kernel(args, core, native_kernel, output, report, KcImage)
+
     print(
-        f"PASS prelink: {output} ({len(closure)} components, missing=0, "
-        f"stubs=4 Image4, loadable={report.get('loadable')}, runtime_qualified={report.get('runtime_qualified')})",
+        f"PASS prelink+finalize: {output} ({len(closure)} components, missing=0, "
+        f"stubs=4 Image4, mark={'off' if args.skip_mark else 'on'}, AppleARMCPU=xpu, "
+        f"loadable={report.get('loadable')}, runtime_qualified={report.get('runtime_qualified')})",
         flush=True,
     )
 

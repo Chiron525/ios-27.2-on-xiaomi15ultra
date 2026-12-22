@@ -161,11 +161,19 @@ def main():
     if a830_archive:
         owners.update(owner for _, _, controller, family in USB_ABIS for owner in (controller, family))
     entries = {name: Image(raw, address[1]) for name, address in cache.entries.items() if name in owners}
-    native = Image(args.native.read_bytes())
-    service = next(at for at, names in native.symbols().items() if '__ZTV9IOService' in names)
-    native_fixups = native.fixups()
-    native_prefix = [native_fixups[service+16+8*i][3] for i in range(SLOTS_IO_SERVICE)]
-    require(service+16+8*SLOTS_IO_SERVICE not in native_fixups, 'native IOService vtable extent')
+    native_raw = args.native.read_bytes()
+    if struct.unpack_from('<I', native_raw, 12)[0] == 1:
+        native_prefix = [div for _, div in Relocatable(args.native).vtable('IOService', SLOTS_IO_SERVICE)]
+    else:
+        native = Image(native_raw)
+        service = next(at for at, names in native.symbols().items() if '__ZTV9IOService' in names)
+        native_fixups = native.fixups()
+        if service + 16 in native_fixups:
+            native_prefix = [native_fixups[service+16+8*i][3] for i in range(SLOTS_IO_SERVICE)]
+            require(service+16+8*SLOTS_IO_SERVICE not in native_fixups, 'native IOService vtable extent')
+        else:
+            iosvc = tree/'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOService.cpo'
+            native_prefix = [div for _, div in Relocatable(iosvc).vtable('IOService', SLOTS_IO_SERVICE)]
     write_legacy_header(display, out/'OriginalLegacyFramebufferABI.h')
     relocate_helper = os.environ.get('UNIXNU_A830_RELOCATE_HELPER')
     gpu_defines = []
@@ -176,8 +184,12 @@ def main():
         for i in range(int(os.environ.get('UNIXNU_A830_INCLUDE_COUNT', '0'))):
             gpu_includes += ['-I', str(Path(os.environ['UNIXNU_A830_INCLUDE_' + str(i)]).resolve())]
         gpu_data_objects = []
+        has_ath12k_hdr = any((Path(gpu_includes[k]) / 'nw_control_endpoint.h').is_file()
+                             for k in range(1, len(gpu_includes), 2))
         for name in ('A830Probe', 'A830ProbeStubs'):
             extra = gpu_defines + gpu_includes
+            if name == 'A830ProbeStubs' and not has_ath12k_hdr:
+                extra += ['-DXY_WIFI_STUBS=1']
             if name == 'A830Probe' and args.qbt_include:
                 extra += ['-I', str(args.qbt_include.resolve()), '-DXY_ENABLE_BLUETOOTH=1',
                           '-DBH547_BT_STACK=1', '-DBH547_BT_NATIVE=1', '-DBH547_BT_RUNTIME=1']
