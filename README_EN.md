@@ -2,7 +2,7 @@
 
 Native arm64e **iOS 27.2 (`24B119`, `iPhone19,7`)** board support repository for the **Xiaomi 15 Ultra (`xuanyuan`, Snapdragon 8 Elite / SM8750, Adreno 830)**, structured according to the official [UniXNU](https://github.com/UniXNU/UniXNU) device-repository specification.
 
-> [简体中文 README](README.md) · [Gold Baseline Handoff (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [Previous Baseline (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [Progress (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [简体中文 README](README.md) · [Build Environment & Toolchain Guide](docs/BUILD_ENVIRONMENT.md) · [Gold Baseline Handoff (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [Previous Baseline (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [Progress (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ## Compliance Notice
 
@@ -29,6 +29,14 @@ Following [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CO
 | Native USB-C Gen2 (`XuanyuanUsbDwc3`) | ✅ Working | SuperSpeedPlus Gen2 (`operatingSSPlus=1`), Apple `usbmuxd`/`lockdownd`, `49/49` verified transfers |
 | Video Decode (`QcomIris`) | ✅ Working | Hardware decode pipeline wired |
 | Camera (`CAMSS`) | ⏳ Planned | Not yet ported for SM8750 |
+
+## Build Environment & Toolchain
+
+See [`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md) for the complete verified environment, tool versions, optional userland/UEFI toolchains, and troubleshooting guide:
+- **Verified Host**: Ubuntu 24.04.5 LTS (`x86_64`, native Linux or WSL2; >= 16 GiB RAM and >= 40 GiB native `ext4` disk recommended; macOS with Xcode CLT + Homebrew LLVM/LLD is also supported).
+- **Host Packages**: Python `3.12+`, Git `2.43+`, GNU Make `4.3`, CMake `3.28+`, Ninja `1.11+`, GNU `patch` `2.7.6`, `unifdef` `2.12`, `dtc` `1.7.0`, `mtools` `4.0.43`, host `clang`/`ld.lld` (`18.1.3`).
+- **arm64e Cross-Toolchain**: UniXNU `/opt/unixnu-linux` (installed via upstream `scripts/linux/setup-toolchain.py`, providing `ld64-956.6`, `mig`, `iig`, `lzfse`, `xcrun`) + arm64e ptrauth-capable **`clang-24`** (`llvm/llvm-project` `58c46bae2118`, `UNIXNU_ARM64E_CLANG`) + **`llvm-objcopy >= 21`** (verified `21.1.8`, required for Mach-O `--globalize-symbol`/`--redefine-syms`; default non-LTO flow needs no `libLTO.so`).
+- **Optional Toolchains**: Userland iOS binaries (`ld64-956.6` with TAPI `1600.0.11`, `iPhoneOS.sdk`, `apple-codesign` `0.29.0`), UEFI / 16 GiB `DarwinBoot.efi` (`7Night-kqx/uefi-dada` + `lld-link`/`llvm-lib`/`nasm`/`iasl`/`GenFw`), flashing (`adb`/`fastboot`).
 
 ## Clean-Room Reproducible Build (Zero Prior `esp.img` Required)
 

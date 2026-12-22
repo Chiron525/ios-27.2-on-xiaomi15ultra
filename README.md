@@ -2,7 +2,7 @@
 
 在 **Xiaomi 15 Ultra（代号 `xuanyuan`，Snapdragon 8 Elite / SM8750，Adreno 830）** 上基于 [UniXNU](https://github.com/UniXNU/UniXNU) 架构原生引导并运行 **arm64e iOS 27.2（`24B119` / `iPhone19,7`）** 的开源设备支持仓库。
 
-> [English README](README_EN.md) · [金牌基线交接文档 (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [前序基线 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [English README](README_EN.md) · [构建环境与工具链说明](docs/BUILD_ENVIRONMENT.md) · [金牌基线交接文档 (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [前序基线 (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [阶段报告 (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [已知问题与路线图](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ---
 
@@ -95,6 +95,7 @@ ios-27.2-on-xiaomi15ultra/
 │   ├── relocate-*.py / patch_adt_*.py # Mach-O __KLDDATA 重定位工具与完整 24B119->Wave 80 ADT 补丁链
 │   └── build_boot386..394*          # 归档的本地增量回归构建脚本（仅供审计参考）
 └── docs/
+    ├── BUILD_ENVIRONMENT.md         # 构建宿主机环境、交叉工具链版本、可选工具与常见问题说明
     ├── HANDOFF_BOOT394_BASELINE.md  # Boot 394 Wave 80（12 GiB RAM + 2 GiB VRAM + 1.5 GiB UFS + 120Hz 打断动画）金牌基线交接文档
     ├── HANDOFF_BOOT388_BASELINE.md  # Boot 388 Wave 78+79c 金牌基线交接文档
     ├── PROGRESS_BOOT386.md          # Boot 380 -> 385 -> 386 脱敏实测进度报告
@@ -103,7 +104,13 @@ ios-27.2-on-xiaomi15ultra/
 
 ---
 
-## 构建前提与使用说明
+## 构建环境、工具链与使用说明
+
+> **完整环境与工具版本清单请参阅 [`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md)**。核心已验证环境摘要：
+> - **宿主机**：Ubuntu 24.04.5 LTS（`x86_64`，原生 Linux 或 WSL2，建议 ≥ 16 GiB RAM 与 ≥ 40 GiB `ext4` 磁盘空间；macOS 亦可用 Xcode CLT + Homebrew LLVM/LLD）。
+> - **基础工具**：Python `3.12+`、Git `2.43+`、GNU Make `4.3`、CMake `3.28+`、Ninja `1.11+`、`patch` `2.7.6`、`unifdef` `2.12`、`dtc` `1.7.0`、`mtools` `4.0.43`、宿主 `clang`/`ld.lld`（`18.1.3`）。
+> - **核心交叉工具链**：UniXNU `/opt/unixnu-linux`（由上游 `scripts/linux/setup-toolchain.py` 安装，提供 `ld64-956.6`/`mig`/`iig`/`lzfse`/`xcrun`）+ 支持 `arm64e` PAC 的 **`clang-24`**（`llvm-project` `58c46bae2118`）+ **`llvm-objcopy >= 21`**（实测 `21.1.8`，Mach-O `--globalize-symbol`/`--redefine-syms` 必需；默认非 LTO 流程无需 `libLTO.so`）。
+> - **可选工具链**：用户态 iOS 守护进程（`ld64-956.6`+TAPI `1600.0.11`、`iPhoneOS.sdk`、`rcodesign 0.29.0`）、UEFI `DarwinBoot.efi`（`7Night-kqx/uefi-dada` + `lld-link`/`llvm-lib`/`nasm`/`iasl`/`GenFw`）、真机刷写（`adb`/`fastboot`）。
 
 1. **同步上游 UniXNU 与参考工具链**：
    - 上游主仓：[UniXNU/UniXNU](https://github.com/UniXNU/UniXNU)
