@@ -1,0 +1,73 @@
+--- a/osfmk/vm/vm_dyld_pager.c
++++ b/osfmk/vm/vm_dyld_pager.c
+@@ -1285,6 +1285,29 @@
+ 
+ 			/* The current page's source is already faulted and still mapped; fill the rest by peeking. */
+ 			bcopy((const char *)src_vaddr, (char *)fixup_buffer + (vm_offset_t)part * PAGE_SIZE, PAGE_SIZE);
++
++			/*
++			 * Release the source page and its top-object placeholder before
++			 * peeking at sibling parts. APFS verification can page in the
++			 * whole block and wait on the busy page this thread holds.
++			 */
++			assert(VM_PAGE_OBJECT(src_page) == src_page_object);
++			assert(src_page->vmp_busy);
++			assert(src_page_object->paging_in_progress > 0);
++			vm_object_lock(src_page_object);
++			vm_page_wakeup_done(src_page_object, src_page);
++			src_page = VM_PAGE_NULL;
++			vm_object_paging_end(src_page_object);
++			vm_object_unlock(src_page_object);
++			if (top_page != VM_PAGE_NULL) {
++				assert(VM_PAGE_OBJECT(top_page) == src_top_object);
++				vm_object_lock(src_top_object);
++				VM_PAGE_FREE(top_page);
++				vm_object_paging_end(src_top_object);
++				vm_object_unlock(src_top_object);
++				top_page = VM_PAGE_NULL;
++			}
++
+ 			retval = KERN_SUCCESS;
+ 			for (i = 0; i < mwli_page_size / PAGE_SIZE; ++i) {
+ 				if (i == part) {
+@@ -1315,18 +1338,20 @@
+ 			}
+ 		}
+ 
+-		assert(VM_PAGE_OBJECT(src_page) == src_page_object);
+-		assert(src_page->vmp_busy);
+-		assert(src_page_object->paging_in_progress > 0);
+-		vm_object_lock(src_page_object);
+-
+-		/*
+-		 * Cleanup the result of vm_fault_page() of the source page.
+-		 */
+-		vm_page_wakeup_done(src_page_object, src_page);
+-		src_page = VM_PAGE_NULL;
+-		vm_object_paging_end(src_page_object);
+-		vm_object_unlock(src_page_object);
++		if (src_page != VM_PAGE_NULL) {
++			assert(VM_PAGE_OBJECT(src_page) == src_page_object);
++			assert(src_page->vmp_busy);
++			assert(src_page_object->paging_in_progress > 0);
++			vm_object_lock(src_page_object);
++
++			/*
++			 * Cleanup the result of vm_fault_page() of the source page.
++			 */
++			vm_page_wakeup_done(src_page_object, src_page);
++			src_page = VM_PAGE_NULL;
++			vm_object_paging_end(src_page_object);
++			vm_object_unlock(src_page_object);
++		}
+ 
+ 		if (top_page != VM_PAGE_NULL) {
+ 			assert(VM_PAGE_OBJECT(top_page) == src_top_object);
+@@ -1334,6 +1359,7 @@
+ 			VM_PAGE_FREE(top_page);
+ 			vm_object_paging_end(src_top_object);
+ 			vm_object_unlock(src_top_object);
++			top_page = VM_PAGE_NULL;
+ 		}
+ 	}
+ 

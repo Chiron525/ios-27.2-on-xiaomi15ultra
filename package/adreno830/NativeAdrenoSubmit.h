@@ -8,15 +8,14 @@
 
 /* IBs of one submission: a whole frame, so the ring prologue (cache flush, idle wait, thread switch) runs once per frame. */
 enum : size_t {NativeAdrenoSubmitMaxBuffers=128};
-/* Job slots of the one shared ring (ARCHITECTURE 5.4): every client range (queue / NativeAdrenoSubmitRangeQueues = 0..31, the
- * connection slots of the publish shell, NativeAdrenoMaxClients) owns one reserved slot, the other twelve are shared. Range 0, the
- * render server's, may also take the shared ones; every other range has at most its reserved job in flight (admission control in
- * place of preemption, ARCHITECTURE 4.17). So a caller with nothing in flight always finds its own slot free and is never told Busy
- * for want of a slot. 32 ranges since 2026-10-30 (every app may be a Metal client); a recovery's range masks are 32 bits. */
+/* Each client range owns one job slot. Extra app jobs and render overflow share slots 32..67.
+ * Slots 68..79 are reserved for render range 0. Recovery range masks remain 32 bits. */
 enum : uint32_t {
-    NativeAdrenoSubmitJobs=44,
+    NativeAdrenoSubmitJobs=80,
     NativeAdrenoSubmitRanges=32,
     NativeAdrenoSubmitRangeQueues=8,                       /* NativeAdrenoAbiMaxQueues: one client's queues */
+    NativeAdrenoSubmitRenderReserved=12,
+    NativeAdrenoSubmitAppSharedEnd=NativeAdrenoSubmitJobs-NativeAdrenoSubmitRenderReserved,
     NativeAdrenoSubmitSharedJobs=NativeAdrenoSubmitJobs-NativeAdrenoSubmitRanges,
     NativeAdrenoSubmitRetryLimitUs=200000,                 /* the longest in-kernel wait for ring space (ARCHITECTURE 5.4) */
     NativeAdrenoSubmitHistory=64,                          /* fences whose client range is remembered (page-fault attribution) */
@@ -83,6 +82,7 @@ class NativeAdrenoSubmit final {
     /* The unlocked bodies; every public method takes the Ring lock around one of them. */
     Job *findLocked(uint32_t fence);
     Job *slotLocked(uint32_t range);
+    uint32_t compositor_ranges_=0,poster_ranges_=0;
     bool rangeOutstandingLocked(uint32_t first,uint32_t count) const;
     size_t outstandingLocked() const;
     IOReturn releaseLocked(Job &);
@@ -142,6 +142,7 @@ public:
         uint32_t context=0,uint32_t source=NativeAdrenoRingSourceExternal,
         const NativeAdrenoWriteTarget *write_targets=nullptr,uint8_t write_target_count=0,
         bool manifest_complete=false);
+    void setClientRangeRoles(uint32_t range, bool compositor, bool poster);
     bool queueOutstanding(uint32_t queue) const;
     /* Queues [first, first+count): whether any of their jobs is outstanding, and a wait for every one of them (oldest first) that
      * leaves other queues' jobs alone. Each client of the shared ring owns one such range. The waits poll with the clock's idle hook

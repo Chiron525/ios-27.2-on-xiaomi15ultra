@@ -2,7 +2,7 @@
 
 Native arm64e **iOS 27.2 (`24B119`, `iPhone19,7`)** board support repository for the **Xiaomi 15 Ultra (`xuanyuan`, Snapdragon 8 Elite / SM8750, Adreno 830)**, structured according to the official [UniXNU](https://github.com/UniXNU/UniXNU) device-repository specification.
 
-> [简体中文 README](README.md) · [Build Environment & Toolchain Guide](docs/BUILD_ENVIRONMENT.md) · [Boot 394 Userland Addon & Clean-Install Guide](docs/BOOT394_USERLAND_ADDON_GUIDE.md) · [Gold Baseline Handoff (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [Previous Baseline (Boot 388 Wave 78+79c)](docs/HANDOFF_BOOT388_BASELINE.md) · [Progress (Boot 380–386)](docs/PROGRESS_BOOT386.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
+> [简体中文 README](README.md) · [Build Environment & Toolchain Guide](docs/BUILD_ENVIRONMENT.md) · [Userland Addon & Clean-Install Guide](docs/BOOT394_USERLAND_ADDON_GUIDE.md) · [**Latest Gold Baseline (Boot 444 Wave 87+88b)**](docs/HANDOFF_BOOT444_BASELINE.md) · [Previous Baseline (Boot 394 Wave 80)](docs/HANDOFF_BOOT394_BASELINE.md) · [Known Issues & Roadmap](docs/KNOWN_ISSUES_AND_ROADMAP.md)
 
 ## Compliance Notice
 
@@ -10,15 +10,15 @@ Following [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CO
 - **Zero proprietary binaries**: No Apple IPSWs, kernelcaches, DMGs, trust caches, Data seeds, ESP `.img` files, or Qualcomm/Xiaomi vendor firmware blobs are committed. Required local inputs are documented in [`proprietary-files.txt`](proprietary-files.txt).
 - **Zero PII**: No IMEI, IMSI, ICCID, phone numbers, MAC addresses, Wi-Fi credentials, serial numbers, or personal GPS coordinates are stored anywhere in this repository.
 
-## Hardware Status Summary (Clean-Install Verified, Boot 394 Wave 80 Gold Baseline)
+## Hardware Status Summary (Clean-Install Verified, Boot 444 Wave 87 + Wave 88b Gold Baseline — 56/56 PASS)
 
 | Subsystem | Status | Notes |
 | --- | :---: | --- |
-| XNU 12377 (`24B119`) + 12 GiB RAM + 8-core Oryon SMP | ✅ Working | **Wave 80 unlocked `12.000 GiB` physical RAM** (ESP-resident 16 GiB `DarwinBoot.efi` + 40-page 4K bootstrap tables + 12 GiB `!ARM_LARGE_MEMORY` KVA budget; `1,011 MiB` multi-app free RAM = 13.8×, `100.6s` clean boot); T8160 PAUTH_LR + EL0 CSSC; `FP_ARITH=0` |
-| UFS 4.0 Storage + APFS (`DadaUfs`) | ✅ Working | Native SMMU UFS read-only root + persistent Data overlay, `lun5_phys_wr=0`, PR #403 swap-in I/O boost; **Wave 80 UFS cache expanded to `1,536 MiB` SystemOS + `384 MiB` OS (`afail=0`), cutting decompression time `-43.6%` (`116.9s -> 65.9s`)** |
-| Adreno 830 GPU + Metal (`AdrenoMetal`/Turnip) | ✅ Working | Dual GPU binaries `CSSC=0`; **Wave 80 GPU VRAM pool expanded to `2,048 MiB` (`2.0 GiB`) with `fell_back=0` and `1,671 MiB` real peak VRAM**; shared system shader cache (`1,317` files / `9.43 MB`); Poster admission cap (`MOUNT_FAIL=0, slot_ref=0, BO_FAIL=0`) |
-| Display (120Hz LTPO + Interruptible Animations + DRR) | ✅ Working | Monotonic 120Hz keepalive (`xyExtendAnimUntil` + lock-free `native_legacy_drr_wake`); **29-phase `anim_bench` avg `108.64–108.77 FPS` (`27/29 >=95 FPS`, `multi_exit_photos 101.90 FPS`, `exit_1 108.25 FPS`, `warm_open_2 120.28 FPS`); 4-phase mid-flight `wave80_interrupt_bench` avg `102.95 FPS` (`7.89 ms` max fence)**, `drr_panel_fail=0` |
-| Touch (Synaptics S3910) & Physical Buttons | ✅ Working | Multi-touch + PMIC PON power/volume HID |
+| XNU 12377 (`24B119`) + 12 GiB RAM + 8-core Oryon SMP | ✅ Working | `12.000 GiB` physical RAM + **Wave 82–86 19 new XNU patches** (CSSC fastpath/zero-spill, commpage/SSBS/NECP/panic guards, ktrace/TG isolation, Android sched compat); `FP_ARITH=0` (370/370) |
+| UFS 4.0 Storage + APFS (`DadaUfs`) | ✅ Working | Native SMMU UFS read-only root + persistent Data overlay, `lun5_phys_wr=0`, PR #403 swap-in boost; **Wave 88b raw-deflate `inflateInit2(-15)` (-33.0% boot `ufs_inf_ms` to `26.0s`) + `1,536 MiB` SystemOS / `512 MiB` OS cache** |
+| Adreno 830 GPU + Metal/GLES (`AdrenoMetal`/Turnip) | ✅ Working | Dual GPU binaries `CSSC=0 unk=0`, `2,048 MiB` VRAM pool + shared shader cache; **Wave 87 M36-4 GLIR OpenGL→Metal Clip-Z fix + M35-2 CVGLES NV12** (Safari Bilibili `116.62 FPS` / `21.70%` motion; Bilibili app `84.96%` motion + live audio; PvZ `83.76 FPS`) |
+| Display (120Hz LTPO + Dynamic Island + DRR) | ✅ Working | Monotonic 120Hz keepalive + **Wave 81 Dynamic Island/PiP ADT + AutoRefresh guard + Wave 86 sched wake**; wallpaper `100.87 FPS`, cold settings `120.2 FPS`, swipe `117.3–120.3 FPS`, `drr/bl fail=0` |
+| Touch (Synaptics S3910) & Physical Buttons | ✅ Working | Multi-touch + PMIC PON HID; **Wave 88b early init at `t≈42s` (-52s earlier)** for immediate first-swipe unlock after `89.59s` clean boot (`74.47s` warm) |
 | Wi-Fi (WCN7880 / Peach) + AWDL | ✅ Working | 2.4/5 GHz STA + concurrent AWDL (21/21 snapshots) |
 | Bluetooth (Ganges UART) | ✅ Working | Firmware boot, scan/discovery, AWDL coexistence |
 | Cellular Baseband & Dual-SIM (DSDS) | ✅ Working | Dual physical SIMs, 4G/5G SA data, voice call (`lun5_phys_wr=0`) |
@@ -27,7 +27,8 @@ Following [UniXNU CONTRIBUTING.md](https://github.com/UniXNU/UniXNU/blob/main/CO
 | PMIC Flash LED Torch | ✅ Working | Control Center 25/50/75/off with thermal/current/watchdog protection |
 | ADSP SSC Sensors (`SensorsBridge`) | ✅ Mostly Working | Gyro, accel, magnetometer (Compass), barometer, rotation; real ALS/proximity tuning ongoing |
 | Native USB-C Gen2 (`XuanyuanUsbDwc3`) | ✅ Working | SuperSpeedPlus Gen2 (`operatingSSPlus=1`), Apple `usbmuxd`/`lockdownd`, `49/49` verified transfers |
-| Video Decode (`QcomIris`) | ✅ Working | Hardware decode pipeline wired |
+| Video Decode (`QcomIris`) | ✅ Working | H.264/HEVC/P010, AVPlayer, CoreImage, Safari Bilibili (`151` frames) & Bilibili app (`319` frames) verified with live speaker audio |
+| CPUFreq Boot Turbo & `xuanyuan-schedd` | ✅ Working | **Wave 88b Boot Turbo (`d0 3532 MHz / d1 4320 MHz`, `<78°C` guard)** + **Wave 86/87 Android-style `xuanyuan-schedd`/`xy-schedctl`** (365 dynamic hints) |
 | Camera (`CAMSS`) | ⏳ Planned | Not yet ported for SM8750 |
 
 ## Build Environment & Toolchain
@@ -57,7 +58,7 @@ See [`docs/BUILD_ENVIRONMENT.md`](docs/BUILD_ENVIRONMENT.md) for the complete ve
 > - **Complete ADT Contract (`/chosen/text-fixups`, Audio, WLAN & 8 GiB → 12 GiB Upgrade)**: `board.toml` and `dts/xuanyuan.dts` now natively provide `[payload] text_fixups` (`dyld_shared_cache_arm64e_x1.38,23eb99c,68008052,28008052`), full `24B119` `/product/audio` (`acoustic-id=8028`, 14 capability properties + `builtin-mics=4`), and `/arm-io/wlan` (`qcom,wcn7880`) + `/chosen/mac-address-wifi0` (locally administered placeholder `02:00:00:00:00:01`, zero real MAC PII, overridable via `WIFI_MAC_ADDR`). Initial `[payload.adt] owned_memory_size` stays at upstream UniXNU's 8 GiB framework cap (`0x200000000`) and is upgraded to Wave 80 12 GiB (`0x300000000`) by `scripts/patch_adt_wave80.py`.
 > - Archived `scripts/build_boot388..394*` scripts are historical local incremental regression scripts (which verified prior local Boot 389–393 `esp.img` SHA-256 baselines). **For clean-room third-party builds with zero prior `esp.img` dependency, use `scripts/build_from_scratch_wave80_12g.sh`** (see [`scripts/README.md`](scripts/README.md)).
 
-All 62 XNU 12377 patches (4 upstream-tracked + 58 local patches), the complete `profiles/os/ios-27.2-24B119/` OS profile, `soc/sm8750/`, self-contained Wave 80 `package/storage-ufs/` (`XuanyuanStorageStart.cpp`, `SourceRootBinding.cpp`, `DadaUfs.cpp`, `smmu-4k/ArmSmmu4K*.c`, `build-storage-archive.py`), `kits/AdrenoPM4/`, `package/adreno830/gpu-inputs/`, `scripts/relocate-*.py`, and the complete 24B119 → Wave 80 ADT patch chain are included:
+All 81 XNU 12377 patches (4 upstream-tracked + 77 local patches through Wave 86), the complete `profiles/os/ios-27.2-24B119/` OS profile, `soc/sm8750/`, self-contained Wave 88b `package/storage-ufs/` (raw-deflate `CompressedRoot.c` + 512-slot OS cache `DadaUfs.cpp`), Wave 88 `patches/adreno-metal/` (M36-4 GLIR Clip-Z + M35-2 CVGLES NV12), `userland/schedd/`, and the complete 24B119 → Wave 80 → Wave 81 ADT patch chain are included:
 
 ```bash
 git clone https://github.com/UniXNU/UniXNU

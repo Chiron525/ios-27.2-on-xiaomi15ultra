@@ -1,0 +1,48 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -21,6 +21,7 @@
+ #include <sys/vm.h>
+ #include <sys/proc_internal.h>
+ #include <sys/syscall.h>
++#include <sys/sysctl.h>
+ #include <sys/systm.h>
+ #include <sys/user.h>
+ #include <sys/errno.h>
+@@ -534,6 +535,11 @@
+ 	XUANYUAN_DEBUG_RETURN_SECONDS = 360,
+ 	XUANYUAN_DEBUG_LOG_DRAIN_SECONDS = 12,
+ };
++
++static volatile uint32_t xy_return_now = 0;
++SYSCTL_UINT(_kern, OID_AUTO, xuanyuan_return_now, CTLFLAG_RW | CTLFLAG_LOCKED,
++    __DECONST(uint32_t *, &xy_return_now), 0,
++    "Trigger early PSCI return when xy-return-sec > 0");
+ 
+ static void
+ xuanyuan_debug_system_reset(void)
+@@ -558,7 +564,14 @@
+ 	clock_interval_to_deadline(wait_sec, NSEC_PER_SEC, &prepare_at);
+ 	kprintf("XGPU DEBUGRETURN " XUANYUAN_DEBUG_BUILD " phase=armed seconds=%u\n", seconds);
+ 	while (mach_absolute_time() < prepare_at) {
+-		assert_wait_timeout((event_t)&xy_started, THREAD_UNINT, 4, NSEC_PER_SEC);
++		if (__atomic_load_n(&xy_return_now, __ATOMIC_ACQUIRE) != 0) {
++			kprintf("XGPU DEBUGRETURN " XUANYUAN_DEBUG_BUILD " phase=early-return\n");
++			break;
++		}
++		uint64_t next_heartbeat;
++		clock_interval_to_deadline(4, NSEC_PER_SEC, &next_heartbeat);
++		assert_wait_deadline((event_t)&xy_started, THREAD_UNINT,
++		    prepare_at < next_heartbeat ? prepare_at : next_heartbeat);
+ 		thread_block(THREAD_CONTINUE_NULL);
+ 		(void)xy_watchdog_heartbeat();
+ 	}
+--- a/bsd/conf/Makefile.arm64
++++ b/bsd/conf/Makefile.arm64
+@@ -7,6 +7,7 @@
+ 
+ kern_csr.o_INCFLAGS += -I$(SRCROOT)/osfmk
+ kern_debug.o_INCFLAGS += -I$(SRCROOT)/osfmk
++systemcalls.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ 
+ ######################################################################
+ #END    Machine dependent Makefile fragment for arm

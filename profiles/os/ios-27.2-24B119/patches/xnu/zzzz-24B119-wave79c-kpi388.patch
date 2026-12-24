@@ -1,0 +1,361 @@
+--- a/bsd/kern/kpi_socket.c
++++ b/bsd/kern/kpi_socket.c
+@@ -46,6 +46,7 @@
+ #include <kern/locks.h>
+ #include <net/net_api_stats.h>
+ #include <netinet/in.h>
++#include <netinet/in_pcb.h>
+ #include <libkern/OSAtomic.h>
+ #include <stdbool.h>
+ #include <net/sockaddr_utils.h>
+@@ -54,6 +55,76 @@
+ #include <skywalk/core/skywalk_var.h>
+ #endif /* SKYWALK */
+ 
++#include <sys/sysctl.h>
++
++/* Wave 75: counts only, no packet contents or socket identifiers. */
++static int xy299_ld_wait;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_wait, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_ld_wait, 0, "KPI ld_wait");
++static int xy299_ld_wait_ok;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_wait_ok, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_ld_wait_ok, 0, "KPI ld_wait_ok");
++static int xy299_ld_wait_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_wait_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_ld_wait_err, 0, "KPI ld_wait_err");
++static int xy299_isconn;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_isconn, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_isconn, 0, "KPI isconn");
++static int xy299_yesconn;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_yesconn, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_yesconn, 0, "KPI yesconn");
++static int xy299_geterr;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_geterr, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_geterr, 0, "KPI geterr");
++static int xy299_last_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_last_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_last_err, 0, "KPI last_err");
++static int xy299_close_call;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_close_call, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_close_call, 0, "KPI close_call");
++static int xy299_close_up;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_close_up, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_close_up, 0, "KPI close_up");
++static int xy299_close_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_close_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_close_err, 0, "KPI close_err");
++static int xy299_cb_r;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_cb_r, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_cb_r, 0, "KPI cb_r");
++static int xy299_cb_w;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_cb_w, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_cb_w, 0, "KPI cb_w");
++static int xy299_hostlocal;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_hostlocal, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_hostlocal, 0, "KPI hostlocal");
++
++#define XY299_INC(n) ((void)__atomic_fetch_add(&xy299_##n, 1, __ATOMIC_RELAXED))
++#define XY299_SET(n,v) __atomic_store_n(&xy299_##n, (v), __ATOMIC_RELAXED)
++static inline bool
++xy299_client(struct socket *so)
++{
++    if (!so || so->last_pid != 0 || SOCK_DOM(so) != PF_INET ||
++        so->so_type != SOCK_STREAM || so->so_proto->pr_protocol != IPPROTO_TCP ||
++        so->so_pcb == NULL) return false;
++    return sotoinpcb(so)->inp_fport == htons(62078);
++}
++
++
++/* Wave 75: aggregate kernel KPI results. No socket, address or payload is exported. */
++static int xy298_ld_conn;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_conn, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_ld_conn, 0, "KPI ld_conn");
++static int xy298_ld_ret;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_ret, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_ld_ret, 0, "KPI ld_ret");
++static int xy298_ld_async;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_async, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_ld_async, 0, "KPI ld_async");
++static int xy298_ld_ok;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_ok, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_ld_ok, 0, "KPI ld_ok");
++static int xy298_ld_fail;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_ld_fail, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_ld_fail, 0, "KPI ld_fail");
++static int xy298_wait_all;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_wait_all, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_wait_all, 0, "KPI wait_all");
++static int xy298_wait_ok;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_wait_ok, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_wait_ok, 0, "KPI wait_ok");
++static int xy298_wait_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_wait_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_wait_err, 0, "KPI wait_err");
++static int xy298_create4;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_create4, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_create4, 0, "KPI create4");
++static int xy298_create6;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_create6, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_create6, 0, "KPI create6");
++static int xy298_create_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_create_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_create_err, 0, "KPI create_err");
++static int xy298_opt_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_opt_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_opt_err, 0, "KPI opt_err");
++static int xy298_nb_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_nb_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy298_nb_err, 0, "KPI nb_err");
++
+ #define SOCK_SEND_MBUF_MODE_VERBOSE     0x0001
+ 
+ static errno_t sock_send_internal(socket_t, const struct msghdr *,
+@@ -275,6 +346,13 @@
+ 		sa = (struct sockaddr *)&ss;
+ 	}
+ 	SOCKADDR_COPY(to, sa, to->sa_len);
++	bool xy_ld = (sa->sa_family == AF_INET && sa->sa_len >= sizeof(struct sockaddr_in) &&
++	    SIN(sa)->sin_port == htons(62078)) ||
++	    (sa->sa_family == AF_INET6 && sa->sa_len >= sizeof(struct sockaddr_in6) &&
++	    SIN6(sa)->sin6_port == htons(62078));
++	if (xy_ld) {
++		__atomic_fetch_add(&xy298_ld_conn, 1, __ATOMIC_RELAXED);
++	}
+ 
+ 	socket_lock(sock, 1);
+ 
+@@ -288,7 +366,13 @@
+ 	sk_protect_t protect = sk_async_transmit_protect();
+ #endif /* SKYWALK */
+ 
+-	error = soconnectlock(sock, sa, 0);
++	if (xy_ld) {
++        if (sock->so_rcv.sb_flags & SB_UPCALL) XY299_INC(cb_r);
++        if (sock->so_snd.sb_flags & SB_UPCALL) XY299_INC(cb_w);
++        if (sa->sa_family == AF_INET && (ntohl(SIN(sa)->sin_addr.s_addr) >> 24) == 127)
++            XY299_INC(hostlocal);
++    }
++    error = soconnectlock(sock, sa, 0);
+ 
+ #if SKYWALK
+ 	sk_async_transmit_unprotect(protect);
+@@ -331,6 +415,16 @@
+ 		kfree_data(sa, sa->sa_len);
+ 	}
+ 
++	if (xy_ld) {
++		__atomic_store_n(&xy298_ld_ret, error, __ATOMIC_RELAXED);
++		if (error == EINPROGRESS) {
++			__atomic_fetch_add(&xy298_ld_async, 1, __ATOMIC_RELAXED);
++		} else if (error == 0) {
++			__atomic_fetch_add(&xy298_ld_ok, 1, __ATOMIC_RELAXED);
++		} else {
++			__atomic_fetch_add(&xy298_ld_fail, 1, __ATOMIC_RELAXED);
++		}
++	}
+ 	return error;
+ }
+ 
+@@ -342,6 +436,7 @@
+ 	struct timespec ts;
+ 
+ 	socket_lock(sock, 1);
++	const bool xy315_ld_wait = xy299_client(sock);
+ 
+ 	/* Check if we're already connected or if we've already errored out */
+ 	if ((sock->so_state & SS_ISCONNECTING) == 0 || sock->so_error != 0) {
+@@ -394,6 +489,17 @@
+ 
+ done:
+ 	socket_unlock(sock, 1);
++	if (xy315_ld_wait) {
++		XY299_INC(ld_wait);
++		if (!retval) XY299_INC(ld_wait_ok);
++		else XY299_SET(ld_wait_err, retval);
++	}
++	__atomic_fetch_add(&xy298_wait_all, 1, __ATOMIC_RELAXED);
++	if (retval == 0) {
++		__atomic_fetch_add(&xy298_wait_ok, 1, __ATOMIC_RELAXED);
++	} else {
++		__atomic_store_n(&xy298_wait_err, retval, __ATOMIC_RELAXED);
++	}
+ 	return retval;
+ }
+ 
+@@ -522,6 +628,13 @@
+ 	error = sogetoptlock(sock, &sopt, 1);   /* will lock socket */
+ 	if (error == 0) {
+ 		*optlen = (uint32_t)sopt.sopt_valsize;
++        if (level == SOL_SOCKET && optname == SO_ERROR && *optlen == sizeof(int)
++            && sock->last_pid == 0 && SOCK_DOM(sock) == PF_INET && sock->so_type == SOCK_STREAM) {
++            int e = 0;
++            __builtin_memcpy(&e,optval,sizeof(e));
++            XY299_INC(geterr);
++            if (e) XY299_SET(last_err,e);
++        }
+ 	}
+ 	return error;
+ }
+@@ -529,7 +642,11 @@
+ errno_t
+ sock_ioctl(socket_t sock, unsigned long request, void *__sized_by(IOCPARM_LEN(request)) argp)
+ {
+-	return soioctl(sock, request, argp, kernproc); /* will lock socket */
++	errno_t rc = soioctl(sock, request, argp, kernproc); /* will lock socket */
++	if (request == FIONBIO && rc != 0) {
++		__atomic_store_n(&xy298_nb_err, rc, __ATOMIC_RELAXED);
++	}
++	return rc;
+ }
+ 
+ errno_t
+@@ -548,7 +665,11 @@
+ 	sopt.sopt_val = CAST_USER_ADDR_T(optval);
+ 	sopt.sopt_valsize = optlen;
+ 	sopt.sopt_p = kernproc;
+-	return sosetoptlock(sock, &sopt, 1); /* will lock socket */
++	errno_t rc = sosetoptlock(sock, &sopt, 1); /* will lock socket */
++	if (rc != 0 && level == SOL_SOCKET && optname == SO_UPCALLCLOSEWAIT) {
++		__atomic_store_n(&xy298_opt_err, rc, __ATOMIC_RELAXED);
++	}
++	return rc;
+ }
+ 
+ /*
+@@ -1074,6 +1195,15 @@
+ 
+ 	/* socreate will create an initial so_count */
+ 	error = socreate(domain, new_so, type, protocol);
++	if (type == SOCK_STREAM && (domain == AF_INET || domain == AF_INET6)) {
++		if (error != 0) {
++			__atomic_store_n(&xy298_create_err, error, __ATOMIC_RELAXED);
++		} else if (domain == AF_INET) {
++			__atomic_fetch_add(&xy298_create4, 1, __ATOMIC_RELAXED);
++		} else {
++			__atomic_fetch_add(&xy298_create6, 1, __ATOMIC_RELAXED);
++		}
++	}
+ 	if (error == 0) {
+ 		/*
+ 		 * This is an in-kernel socket
+@@ -1121,7 +1251,16 @@
+ 		return;
+ 	}
+ 
+-	soclose(sock);
++    if (sock->last_pid == 0 && SOCK_DOM(sock) == PF_INET && sock->so_type == SOCK_STREAM) {
++        socket_lock(sock, 1);
++        if (xy299_client(sock)) {
++            XY299_INC(close_call);
++            if (sock->so_state & SS_ISCONNECTED) XY299_INC(close_up);
++            if (sock->so_error) XY299_SET(close_err,sock->so_error);
++        }
++        socket_unlock(sock, 1);
++    }
++    soclose(sock);
+ }
+ 
+ /* Do we want this to be APPLE_PRIVATE API?: YES (LD 12/23/04) */
+@@ -1207,6 +1346,10 @@
+ 
+ 	socket_lock(sock, 1);
+ 	retval = ((sock->so_state & SS_ISCONNECTED) ? 1 : 0);
++    if (xy299_client(sock)) {
++        XY299_INC(isconn);
++        if (retval) XY299_INC(yesconn);
++    }
+ 	socket_unlock(sock, 1);
+ 	return retval;
+ }
+--- a/bsd/kern/uipc_socket2.c
++++ b/bsd/kern/uipc_socket2.c
+@@ -116,6 +116,41 @@
+ 
+ SYSCTL_DECL(_kern_ipc);
+ 
++/* Wave 75: counts only, no packet contents or socket identifiers. */
++static int xy299_estab;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_estab, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_estab, 0, "KPI estab");
++static int xy299_pending;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_pending, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_pending, 0, "KPI pending");
++static int xy299_disc;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_disc, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_disc, 0, "KPI disc");
++static int xy299_disc_err;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_disc_err, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_disc_err, 0, "KPI disc_err");
++static int xy299_wake_r;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_wake_r, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_wake_r, 0, "KPI wake_r");
++static int xy299_wake_w;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_wake_w, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_wake_w, 0, "KPI wake_w");
++static int xy299_up_r;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_up_r, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_up_r, 0, "KPI up_r");
++static int xy299_up_w;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_up_w, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_up_w, 0, "KPI up_w");
++static int xy299_up_done;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_up_done, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_up_done, 0, "KPI up_done");
++static int xy299_kern_server;
++SYSCTL_INT(_kern, OID_AUTO, xuanyuan_kpi_kern_server, CTLFLAG_RD | CTLFLAG_LOCKED, &xy299_kern_server, 0, "KPI kern_server");
++
++#define XY299_INC(n) ((void)__atomic_fetch_add(&xy299_##n, 1, __ATOMIC_RELAXED))
++#define XY299_SET(n,v) __atomic_store_n(&xy299_##n, (v), __ATOMIC_RELAXED)
++static inline bool
++xy299_client(struct socket *so)
++{
++    if (!so || so->last_pid != 0 || SOCK_DOM(so) != PF_INET ||
++        so->so_type != SOCK_STREAM || so->so_proto->pr_protocol != IPPROTO_TCP ||
++        so->so_pcb == NULL) return false;
++    return sotoinpcb(so)->inp_fport == htons(62078);
++}
++
++
++
+ __private_extern__ u_int32_t net_io_policy_throttle_best_effort = 0;
+ SYSCTL_INT(_kern_ipc, OID_AUTO, throttle_best_effort,
+     CTLFLAG_RW | CTLFLAG_LOCKED, &net_io_policy_throttle_best_effort, 0, "");
+@@ -191,17 +226,23 @@
+ void
+ soisconnected(struct socket *so)
+ {
++    const bool xy_client = xy299_client(so);
++    if (SOCK_DOM(so) == PF_INET && so->so_type == SOCK_STREAM &&
++        so->so_proto->pr_protocol == IPPROTO_TCP && so->so_pcb &&
++        sotoinpcb(so)->inp_lport == htons(62078)) XY299_INC(kern_server);
+ 	/*
+ 	 * If socket is subject to filter and is pending initial verdict,
+ 	 * delay marking socket as connected and do not present the connected
+ 	 * socket to user just yet.
+ 	 */
+ 	if (cfil_sock_connected_pending_verdict(so)) {
++        if (xy_client) XY299_INC(pending);
+ 		return;
+ 	}
+ 
+ 	so->so_state &= ~(SS_ISCONNECTING | SS_ISDISCONNECTING | SS_ISCONFIRMING);
+ 	so->so_state |= SS_ISCONNECTED;
++    if (xy_client) XY299_INC(estab);
+ 
+ 	soreserve_preconnect(so, 0);
+ 
+@@ -277,6 +318,10 @@
+ void
+ soisdisconnected(struct socket *so)
+ {
++    if (xy299_client(so)) {
++        XY299_INC(disc);
++        if (so->so_error) XY299_SET(disc_err,so->so_error);
++    }
+ 	so->so_state &= ~(SS_ISCONNECTING | SS_ISCONNECTED | SS_ISDISCONNECTING);
+ 	so->so_state |= (SS_CANTRCVMORE | SS_CANTSENDMORE | SS_ISDISCONNECTED);
+ 	soevent(so, SO_FILT_HINT_LOCKED | SO_FILT_HINT_DISCONNECTED |
+@@ -624,6 +669,11 @@
+ void
+ sowakeup(struct socket *so, struct sockbuf *sb, struct socket *so2)
+ {
++    const bool xy_client = xy299_client(so);
++    if (xy_client) {
++        if (sb == &so->so_rcv) XY299_INC(wake_r);
++        else XY299_INC(wake_w);
++    }
+ 	if (so->so_flags & SOF_DEFUNCT) {
+ 		SODEFUNCTLOG("%s[%d, %s]: defunct so 0x%llu [%d,%d] si 0x%x, "
+ 		    "fl 0x%x [%s]\n", __func__, proc_selfpid(),
+@@ -666,7 +716,12 @@
+ 			}
+ 			socket_unlock(so, 0);
+ 		}
+-		(*sb_upcall)(so, sb_upcallarg, M_DONTWAIT);
++		if (xy_client) {
++            if (sb == &so->so_rcv) XY299_INC(up_r);
++            else XY299_INC(up_w);
++        }
++        (*sb_upcall)(so, sb_upcallarg, M_DONTWAIT);
++        if (xy_client) XY299_INC(up_done);
+ 		if (lock) {
+ 			if (so2 && so > so2) {
+ 				struct unpcb *unp;
+--- a/iokit/Kernel/IOWorkLoop.cpp
++++ b/iokit/Kernel/IOWorkLoop.cpp
+@@ -708,7 +708,8 @@
+ 		result = true;
+ #if __has_feature(ptrauth_member_function_pointer_type_discrimination)
+ 	} else if (OSDynamicCast(IOInterruptEventSource, inEventSource) ||
+-	    inEventSource->metaCast("AppleUSBRequestCompleter")) {
++	    inEventSource->metaCast("AppleUSBRequestCompleter") ||
++            inEventSource->metaCast("IOSocketEventSource")) {
+ 		result = true;
+ #endif
+ 	} else if (controlG) {

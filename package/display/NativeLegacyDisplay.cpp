@@ -54,6 +54,7 @@ extern "C" void xuanyuan_backlight27_display_blank(bool blank);
 static volatile uint32_t xyVscDeliveries, xyVscWantMask;
 static bool xyDisplayBlanked = false;
 static uint32_t xyNonBlankAfterBlank = 0;
+static uint64_t xyBlankedAtAbs = 0;
 
 static void xyNoteDisplayBlank(bool blank)
 {
@@ -61,12 +62,17 @@ static void xyNoteDisplayBlank(bool blank)
         xyNonBlankAfterBlank = 0;
         if (!xyDisplayBlanked) {
             xyDisplayBlanked = true;
+            xyBlankedAtAbs = mach_absolute_time();
             if (xuanyuan_backlight27_display_blank)
                 xuanyuan_backlight27_display_blank(true);
         }
         return;
     }
-    if (xyDisplayBlanked && ++xyNonBlankAfterBlank >= 2u) {
+    // Unblank on the 2nd swap immediately, OR on the 1st swap once >=100 ms has elapsed
+    // since blanking (19.2 MHz counter -> 1,920,000 ticks), so waking a static call screen
+    // after proximity far never waits forever for a second frame.
+    const uint64_t elapsed = mach_absolute_time() - xyBlankedAtAbs;
+    if (xyDisplayBlanked && (++xyNonBlankAfterBlank >= 2u || elapsed >= 1920000ull)) {
         xyDisplayBlanked = false;
         if (xuanyuan_backlight27_display_blank)
             xuanyuan_backlight27_display_blank(false);
@@ -75,6 +81,7 @@ static void xyNoteDisplayBlank(bool blank)
 static volatile uintptr_t xyDisplayObject;
 static uintptr_t xyVisibleGop;
 extern "C" bool xuanyuan_dpu_with_clock(bool (*)(void *), void *);
+extern "C" void xuanyuan_flip_submit_delay(uint32_t us, bool trigger);
 extern "C" int xuanyuan_a830_present_fences(uint32_t *);
 extern "C" void xuanyuan_panel_request_refresh_hz(unsigned hz);
 extern "C" void xuanyuan_panel_get_status(uint32_t *outPanelHz, uint32_t *outOk, uint32_t *outFail, uint32_t *outHwFrame);
@@ -93,6 +100,14 @@ extern "C" void xuanyuan_a830_register_fence_wake(void (*)(void *), void *) __at
 extern "C" void xuanyuan_a830_arm_fence_watch(uint32_t, uint32_t) __attribute__((weak));
 extern "C" void xuanyuan_a830_disarm_fence_watch(void) __attribute__((weak));
 extern "C" void xuanyuan_cpufreq_wake(void) __attribute__((weak));
+extern "C" void adreno830_dcvs_submit(void) __attribute__((weak));
+extern "C" void (*volatile xy_sched_wake_cb)(uint32_t hint_id, uint32_t dur_ms);
+extern "C" volatile uint32_t xy_sched_profile;
+extern "C" volatile uint32_t xy_sched_drr_idle_ms;
+extern "C" uint64_t xy_sched_now_ms(void);
+extern "C" void native_legacy_drr_wake(void);
+static void xySchedWakeHandler(uint32_t hint_id, uint32_t dur_ms);
+extern "C" uint32_t native_adreno_app_submits(void) __attribute__((weak));
 // [24B119-W48-LATE-DECL]
 extern "C" void adreno830_dcvs_late_frame(uint32_t late_us) __attribute__((weak));
 
@@ -793,8 +808,11 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     unsigned drrSwitches = 0, drrPanelOk = 0, drrPanelFail = 0, drrWakes = 0, drrStaticSkips = 0;
     uint64_t drrInterval = 0, drrLastActivityMs = 0, drrLastSwapMs = 0, drrLastLogMs = 0;
     uint64_t drrLastTouchMs = 0;
+    uint32_t drrSeenAppSubmits = 0;
+    uint64_t drrLastAppSubmitMs = 0;
     uint64_t drrLastSwapUs = 0;
     uint8_t drrFastStreak = 0;
+    uint8_t drrBusyStreak = 0;
     uint8_t xyAnimStreak = 0;
     uint32_t drrSeenTouches = 0, drrLastHwFrame = 0;
 
@@ -870,11 +888,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         const uint64_t nowMs = drrNowMs();
         if (fromTouch) {
             xyAnimStreak = 0;
-            xyExtendAnimUntil(nowMs + 500ull);
-            xyInhibitPsciRetention(1920000ULL); // 100 ms at 19.2 MHz
+            xyExtendAnimUntil(nowMs + 750ull);
+            xyInhibitPsciRetention(384000ULL); // 20 ms at 19.2 MHz
             if (xuanyuan_cpufreq_wake) xuanyuan_cpufreq_wake();
+            if (drrEnabled && drrHz != vsyncHz && adreno830_dcvs_submit)
+                adreno830_dcvs_submit();
             drrLastTouchMs = nowMs;
             drrLastActivityMs = nowMs;
+            drrBusyStreak = 0;
             drrFastStreak = 0;
             uint32_t pHz = vsyncHz;
             xuanyuan_panel_get_status(&pHz, nullptr, nullptr, nullptr);
@@ -889,18 +910,29 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             const uint64_t dtUs = (drrLastSwapUs && nowUsVal > drrLastSwapUs) ? (nowUsVal - drrLastSwapUs) : 0ull;
             drrLastSwapUs = nowUsVal;
             drrLastSwapMs = nowMs;
+            const uint64_t sinceTouchMs = (nowMs >= drrLastTouchMs) ? (nowMs - drrLastTouchMs) : 0ull;
             // [24B119-W48-ANIM-EXT]
-            if (drrHz >= 120u && dtUs > 0ull && dtUs <= 100000ull) {
+            if (drrLastTouchMs && drrHz >= 120u && dtUs > 0ull && dtUs <= 36000ull && sinceTouchMs < 2200ull) {
                 if (xyAnimStreak < 16u)
                     ++xyAnimStreak;
-                if (xyAnimStreak >= 1u) {
+                if (xyAnimStreak >= 2u) {
                     xyExtendAnimUntil(nowMs + 220ull);
-                    xyInhibitPsciRetention(640000ULL); // 33 ms at 19.2 MHz
+                    if (sinceTouchMs < 1500ull)
+                        xyInhibitPsciRetention(192000ULL); // 10 ms at 19.2 MHz
                 }
             } else {
                 xyAnimStreak = 0;
             }
-            const uint64_t sinceTouchMs = (nowMs >= drrLastTouchMs) ? (nowMs - drrLastTouchMs) : 0ull;
+            // Keep a touch-initiated high refresh while the GPU is still
+            // presenting interactive work. Never wake a low-rate panel here.
+            const uint32_t busyPermille = __atomic_load_n(&xuanyuan_gpu_live_diag[1], __ATOMIC_RELAXED);
+            if (drrEnabled && drrHz >= 120u && drrLastTouchMs && sinceTouchMs < 10000ull &&
+                dtUs >= 4000ull && dtUs <= 25000ull && busyPermille >= 450u && busyPermille <= 1000u) {
+                if (drrBusyStreak < 4u) ++drrBusyStreak;
+                if (drrBusyStreak == 4u) drrLastActivityMs = nowMs;
+            } else {
+                drrBusyStreak = 0;
+            }
             if (dtUs > 0ull && dtUs <= 11000ull && sinceTouchMs < 1500ull) {
                 if (drrFastStreak < 16u)
                     ++drrFastStreak;
@@ -954,6 +986,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     static constexpr unsigned FlipCtl = 0x16000u, FlipIntf = 0x36000u;
     static constexpr unsigned FlipFlush = FlipCtl + 0x18u;
     static constexpr unsigned FlipFrame = FlipIntf + 0xacu;
+    static constexpr unsigned FlipAutoRefresh = FlipIntf + 0x2b4u;
+    static constexpr uint32_t FlipAutoRefreshEnable = 1u << 31;
     static constexpr uint32_t FlipMask = (1u << 17) | 3u;
     static_assert(FlipAddress[0] + FlipBytes <= FlipAddress[1]);
     static_assert(FlipAddress[1] + FlipBytes <= 0xff300000u);
@@ -1393,7 +1427,8 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
                 return true;
             }
             // The inherited command-mode route may need a one-shot trigger.
-            if (waited == triggerAtMs && pending == FlipMask)
+            if (waited == triggerAtMs && pending == FlipMask &&
+                !(readFlip(FlipAutoRefresh) & FlipAutoRefreshEnable))
                 writeFlip(FlipCtl + 0x1cu, 1u);
             IOSleep(1);
         }
@@ -1420,8 +1455,18 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             xyNoteDisplayBlank(blank);
         native_legacy_transfer_observed(shown ? kIOReturnSuccess : kIOReturnIOError, request, shown ? bytes : 0);
         bool canDrain = alreadyRetired;
-        if (!alreadyRetired)
+        bool recoverStale = false;
+        if (!alreadyRetired) {
             canDrain = retireSwap(request, false);
+            if (!canDrain) {
+                unsigned retire = 0, cpuPresent = 0;
+                PE_parse_boot_argn("offline-legacy-retire", &retire, sizeof(retire));
+                PE_parse_boot_argn("offline-legacy-cpu-present", &cpuPresent, sizeof(cpuPresent));
+                recoverStale = retire == 1 || cpuPresent == 1;
+                if (recoverStale)
+                    removeValidated(request);
+            }
+        }
         // [24B119-W48-LATE-HOOK]
         const uint64_t prevDoneUs = drrLastSwapUs;
         const uint64_t doneUs = xyAnimNowUs();
@@ -1432,8 +1477,13 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
                 const uint64_t fncUs = (xyAnimCur.t_fence_us > xyAnimCur.t_kick_us) ?
                     (xyAnimCur.t_fence_us - xyAnimCur.t_kick_us) : 0ull;
                 // [24B119-W50-LATE-THRESH]
-                if (dtUs > 11500ull && dtUs < 100000ull && fncUs >= 3000ull && adreno830_dcvs_late_frame)
-                    adreno830_dcvs_late_frame(static_cast<uint32_t>(dtUs - 8333ull));
+                // A producer can finish work before the fence is sampled. Include a
+                // missed 120 Hz interval under load, still subject to normal DCVS caps.
+                const uint32_t busy = __atomic_load_n(&xuanyuan_gpu_live_diag[1], __ATOMIC_RELAXED);
+                const bool lateBusy = dtUs >= 14000ull && busy >= 300u && busy <= 1000u;
+                if (adreno830_dcvs_late_frame && (fncUs >= 2000ull ||
+                    (dtUs > 11500ull && dtUs < 100000ull && (fncUs >= 1500ull || lateBusy))))
+                    adreno830_dcvs_late_frame(static_cast<uint32_t>(dtUs > 8333ull ? (dtUs - 8333ull) : fncUs));
             }
             drrNoteActivity(false);
         }
@@ -1454,7 +1504,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             xyAnimRing[(seq - 1u) % kXyAnimCap] = xyAnimCur;
             __atomic_store_n(&xyAnimWriteSeq, seq, __ATOMIC_RELEASE);
         }
-        if (canDrain) {
+        if (recoverStale) {
+            transferred = false;
+            kickSwapQueue();
+        } else if (canDrain) {
             transferred = false;
             if (kicking) {
                 rekick = true;
@@ -1491,6 +1544,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             for (unsigned pipe : FlipPipes)
                 self->writeFlip(pipe + 0x14u, FlipAddress[flip.slot]);
             self->writeFlip(FlipFlush, FlipMask);
+            // Waiting for the panel lock or an OLED wake is not time
+            // spent waiting for the newly posted flush to latch.
+            const uint64_t posted = mach_absolute_time();
+            uint64_t queueNs = 0;
+            absolutetime_to_nanoseconds(posted - flip.began, &queueNs);
+            flip.began = posted;
+            if (queueNs >= 1000000ull)
+                xuanyuan_flip_submit_delay(uint32_t(queueNs / 1000ull), false);
             return true;
         };
         if (xuanyuan_dpu_with_clock(submit, this)) {
@@ -1514,32 +1575,51 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         const uint64_t frameMs = flipFrameMs();
         const uint64_t oneShotNs = (frameMs + 20u > 24u ? frameMs + 20u : 24u) * 1000000ull;
         const uint64_t timeoutNs = (frameMs * 2u + 60u > 120u ? frameMs * 2u + 60u : 120u) * 1000000ull;
-        uint64_t elapsed = 0;
-        absolutetime_to_nanoseconds(mach_absolute_time() - pendingFlip.began, &elapsed);
         struct Check {
             NativeLegacyDisplay *display;
-            uint64_t elapsed;
+            uint64_t started;
             uint64_t oneShotNs;
-            uint32_t frame;
-        } check = {this, elapsed, oneShotNs, 0};
+            uint64_t elapsed = 0;
+            uint32_t frame = 0;
+            bool entered = false;
+            bool contended = false;
+        } check = {this, mach_absolute_time(), oneShotNs};
         const bool latched = xuanyuan_dpu_with_clock([](void *opaque) -> bool {
             auto &check = *static_cast<Check *>(opaque);
             auto *self = check.display;
             auto &flip = self->pendingFlip;
+            const uint64_t now = mach_absolute_time();
+            uint64_t waitNs = 0;
+            absolutetime_to_nanoseconds(now - check.started, &waitNs);
+            absolutetime_to_nanoseconds(now - flip.began, &check.elapsed);
+            check.entered = true;
+            check.contended = waitNs >= 20000000ull;
             check.frame = self->readFlip(FlipFrame);
             const uint32_t flush = self->readFlip(FlipFlush);
             const uint32_t address = FlipAddress[flip.slot];
             if (!flush && check.frame != flip.frame && check.frame != UINT32_MAX &&
                 self->readFlip(FlipPipes[0] + 0x14u) == address && self->readFlip(FlipPipes[1] + 0x14u) == address)
                 return true;
-            if (!flip.triggered && check.elapsed >= check.oneShotNs && flush == FlipMask) {
+            if (!flip.triggered && !check.contended && check.elapsed >= check.oneShotNs &&
+                flush == FlipMask && !(self->readFlip(FlipAutoRefresh) & FlipAutoRefreshEnable)) {
+                xuanyuan_flip_submit_delay(uint32_t(check.elapsed / 1000ull), true);
                 self->writeFlip(FlipCtl + 0x1cu, 1u);
                 flip.triggered = true;
             }
             return false;
         }, &check);
+        if (!check.entered) {
+            // Clock acquisition can fail during a blank test before the callback runs.
+            const uint64_t now = mach_absolute_time();
+            uint64_t waitNs = 0;
+            absolutetime_to_nanoseconds(now - check.started, &waitNs);
+            absolutetime_to_nanoseconds(now - pendingFlip.began, &check.elapsed);
+            check.contended = waitNs >= 20000000ull;
+        }
+        const uint64_t elapsed = check.elapsed;
         ++xyAnimCur.flip_polls;
-        if (!latched && elapsed < timeoutNs) {
+        // Give AUTO_REFRESH another poll after a contended panel wake.
+        if (!latched && (check.contended || elapsed < timeoutNs)) {
             armFlipPollTimer(false);
             return;
         }
@@ -1549,7 +1629,18 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         flipCoarseWake = false;
         if (latched) {
             const uint64_t latchMach = mach_absolute_time();
-            lastHwLatchMach = coarseWake ? 0 : latchMach;
+            if (!coarseWake || xyAnimCur.flip_polls >= 2u) {
+                lastHwLatchMach = latchMach;
+            } else {
+                const uint64_t period = activeVsyncInterval();
+                if (lastHwLatchMach && period && latchMach > lastHwLatchMach) {
+                    const uint64_t steps = (latchMach - lastHwLatchMach + period / 2ull) / period;
+                    lastHwLatchMach = steps ? (lastHwLatchMach + steps * period) : latchMach;
+                    if (lastHwLatchMach > latchMach) lastHwLatchMach = latchMach;
+                } else {
+                    lastHwLatchMach = latchMach;
+                }
+            }
             flipFront = flip.slot;
             IOMemoryMap *front = flipFront == 0u ? bootMapping : flipSpare;
             __atomic_store_n(&xyVisibleGop, static_cast<uintptr_t>(front->getVirtualAddress()), __ATOMIC_RELEASE);
@@ -1916,18 +2007,33 @@ public:
             const bool drrReady = native_legacy_swapstat[0] >= 200u && nowMs >= 95000ull;
             const uint64_t touchIdleMs = (nowMs >= drrLastActivityMs) ? (nowMs - drrLastActivityMs) : 0ull;
             const uint64_t swapIdleMs = (nowMs >= drrLastSwapMs) ? (nowMs - drrLastSwapMs) : 0ull;
+            if (native_adreno_app_submits) {
+                const uint32_t submits = native_adreno_app_submits();
+                if (submits != drrSeenAppSubmits) {
+                    drrSeenAppSubmits = submits;
+                    drrLastAppSubmitMs = nowMs;
+                }
+            }
+            const bool appRendering = drrLastAppSubmitMs && nowMs >= drrLastAppSubmitMs &&
+                nowMs - drrLastAppSubmitMs < 1000ull;
             unsigned wantHz = vsyncHz;
             if (drrReady) {
-                if (touchIdleMs >= 3500ull)
-                    wantHz = (swapIdleMs >= 1200ull) ? 1u : 10u;
-                else if (touchIdleMs >= 2000ull)
-                    wantHz = 10u;
-                else if (touchIdleMs >= 1200ull)
+                const uint32_t idleCfg = __atomic_load_n(&xy_sched_drr_idle_ms, __ATOMIC_RELAXED);
+                const bool configured = __atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE) &&
+                    idleCfg >= 110u && idleCfg <= 2000u;
+                const uint64_t step60 = configured ? idleCfg : 1600ull;
+                const uint64_t step10 = configured ? idleCfg + 600ull : 2200ull;
+                const uint64_t step1 = configured ? idleCfg + 1900ull : 3500ull;
+                if (touchIdleMs >= step1)
+                    wantHz = appRendering ? 60u : ((swapIdleMs >= 1200ull) ? 1u : 10u);
+                else if (touchIdleMs >= step10)
+                    wantHz = appRendering ? 60u : 10u;
+                else if (touchIdleMs >= step60)
                     wantHz = 60u;
             }
             if (wantHz != drrHz)
                 drrApplyHz(wantHz, false);
-            if (nowMs >= drrLastLogMs + 5000ull) {
+            if (nowMs >= drrLastLogMs + 30000ull) {
                 uint32_t fcNow = 0u;
                 xuanyuan_panel_get_status(&drrPanelHz, &drrPanelOk, &drrPanelFail, &fcNow);
                 const uint32_t dfc = (drrLastHwFrame && fcNow >= drrLastHwFrame) ? (fcNow - drrLastHwFrame) : 0u;
@@ -2194,6 +2300,7 @@ public:
         OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();
     }
     void stop(IOService *provider) override {
+        __atomic_store_n(&xy_sched_wake_cb, nullptr, __ATOMIC_RELEASE);
         stopFramePresentation();
         if(logicalPM){PMstop();logicalPM=false;}
         IOMobileFramebufferLegacy::stop(provider);OSSafeReleaseNULL(bootMapping);
@@ -2210,6 +2317,7 @@ public:
         xyTrace("start");
         xyDisplayObject=(uintptr_t)this;
         if(!startDisplay(provider))return false;
+        __atomic_store_n(&xy_sched_wake_cb, &xySchedWakeHandler, __ATOMIC_RELEASE);
         publishOneLayer();
         startVsync();
         startDeferredFrameCopy();
@@ -2822,7 +2930,18 @@ public:
     void finishTransfer(const OriginalLegacySwapRequest *request,bool force=false) {
         // Only after the real copy and store barrier: select the actual pending head and let the unchanged family release it and wake
         // waiters. This reports memory scanout completion, not a panel vblank or hardware fence.
-        if(!retireSwap(request,force))return;
+        if (!retireSwap(request, force)) {
+            unsigned retire = 0, cpuPresent = 0;
+            PE_parse_boot_argn("offline-legacy-retire", &retire, sizeof(retire));
+            PE_parse_boot_argn("offline-legacy-cpu-present", &cpuPresent, sizeof(cpuPresent));
+            if (retire == 1 || cpuPresent == 1 || force) {
+                removeValidated(request);
+                transferred = false;
+                const auto *head = pendingSwapRequest();
+                if (head && head != request) kickSwapQueue();
+            }
+            return;
+        }
         // The unchanged family has retired this generation and released its current reference. Permit the next independently validated
         // single pending frame. Keep the latch set while completion can reenter this method, and whenever retirement remains disabled.
         transferred=false;
@@ -3260,7 +3379,7 @@ public:
     // Family slots whose IOMobileFramebufferLegacy code answers kIOReturnUnsupported and that macOS's display clients call to bring
     // the display up, implemented as the virtual-machine display does. The mode is the one color and timing element published
     // above; the active size stays the GOP mode the backend scans out.
-    uint32_t colorRemapMode=6;   // what the family's get_color_remap_mode answers before any change
+    uint32_t colorRemapMode = 0;
     IOReturn setDigitalOutMode(uint32_t colorID,uint32_t timingID) override {
         if(colorID!=kDisplayColorID || timingID!=kDisplayTimingID)return kIOReturnBadArgument;
         uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
@@ -3563,8 +3682,9 @@ extern "C" void native_legacy_drr_wake(void)
         return;
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
-    xyExtendAnimUntil(ns / 1000000ull + 500ull);
-    xyInhibitPsciRetention(1920000ULL);
+    const uint64_t nowMs = ns / 1000000ull;
+    xyExtendAnimUntil(nowMs + 750ull);
+    xyInhibitPsciRetention(384000ULL); // 20 ms at 19.2 MHz
     if (__atomic_load_n(&xyDrrCurrentHz, __ATOMIC_ACQUIRE) >= 120u)
         return;
     auto *display = reinterpret_cast<NativeLegacyDisplay *>(xyDisplayObject);
@@ -3574,6 +3694,17 @@ extern "C" void native_legacy_drr_wake(void)
             return kIOReturnSuccess;
         }, display);
     }
+}
+
+static void xySchedWakeHandler(uint32_t hint_id, uint32_t dur_ms)
+{
+    if (hint_id < 1u || hint_id > 5u || !__atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE))
+        return;
+    const uint32_t hold = dur_ms < 1500u ? dur_ms : 1500u;
+    xyExtendAnimUntil(xy_sched_now_ms() + hold);
+    native_legacy_drr_wake();
+    if (xuanyuan_cpufreq_wake) xuanyuan_cpufreq_wake();
+    if (adreno830_dcvs_submit) adreno830_dcvs_submit();
 }
 
 extern "C" uint32_t native_legacy_anim_read(void *out, uint32_t max_bytes)

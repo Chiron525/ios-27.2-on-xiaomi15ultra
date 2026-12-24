@@ -1,0 +1,14 @@
+--- a/bsd/kern/kern_ktrace.c
++++ b/bsd/kern/kern_ktrace.c
+@@ -350,6 +350,11 @@
+ 	assert(config_mask != 0);
+ 
+ 	proc_t p = current_proc();
++
++	/* A registered background tool can also request ownership directly. */
++	if (proc_uniqueid(p) == ktrace_bg_unique_id && !native_ktrace_bg_allowed()) {
++		return EBUSY;
++	}
+ 
+ 	/* if process clearly owns ktrace, allow */
+ 	if (proc_uniqueid(p) == ktrace_owning_unique_id) {

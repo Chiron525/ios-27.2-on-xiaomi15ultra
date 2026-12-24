@@ -1,0 +1,22 @@
+--- a/osfmk/conf/Makefile.arm64
++++ b/osfmk/conf/Makefile.arm64
+@@ -6,6 +6,9 @@
+ status.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ model_dep.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ vm_dyld_pager.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++coalition.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++task.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++thread_group.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ 
+ CWARNFLAGS = $(CWARNFLAGS_STD) -Wshorten-64-to-32
+ 
+--- a/bsd/conf/Makefile.arm64
++++ b/bsd/conf/Makefile.arm64
+@@ -9,6 +9,7 @@
+ vm_unix.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ kpi_socket.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ uipc_socket2.o_CWARNFLAGS_ADD += -mgeneral-regs-only
++kern_ktrace.o_CWARNFLAGS_ADD += -mgeneral-regs-only
+ 
+ # Inline assembly doesn't interact well with LTO
+ fbt_arm.o_CFLAGS_ADD += $(CFLAGS_NOLTO_FLAG)

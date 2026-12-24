@@ -5,38 +5,38 @@ name = "xuanyuan"
 description = "Xiaomi 15 Ultra (SM8750, Adreno 830) native arm64e iOS 27.2 (24B119)"
 soc = "SM8750"
 os_profile = "ios-27.2-24B119"
-latest_verified_baseline = "Boot 394 (Wave 80 12 GiB RAM / 2 GiB VRAM / 1.5 GiB UFS Cache / 120Hz Interruptible Animations Gold)"
-latest_experimental = "Boot 394 Wave 80 Gold Baseline (clean-install verified)"
+latest_verified_baseline = "Boot 444 (Wave 87 Safari/Bilibili GLIR Clip-Z Video+Audio + Wave 88b Boot Turbo & Raw-Deflate UFS Fast Boot Gold, 56/56 PASS)"
+latest_experimental = "Boot 444 Wave 87 + Wave 88b Gold Baseline (clean-install verified)"
 
 [[area]]
 id = "kernel-smp-isa"
 status = "verified"
 verification = "device"
-summary = "XNU 12377 (24B119) 12.000 GiB physical RAM (Wave 80 40-page 4K bootstrap + 12 GiB KVA budget + 16 GiB DarwinBoot.efi), 8-core Oryon SMP, T8160 PAUTH_LR page rewrite + fast EL0 CSSC handler, FP_ARITH=0"
+summary = "XNU 12377 (24B119) 12.000 GiB physical RAM (Wave 80 40-page 4K bootstrap + 12 GiB KVA budget + 16 GiB DarwinBoot.efi) + Wave 82-86 CSSC fastpath/zero-spill, commpage/SSBS/NECP/panic guards, ktrace/TG isolation & Android sched compat, 8-core Oryon SMP, FP_ARITH=0 (370/370)"
 
 [[area]]
 id = "storage-ufs"
 status = "verified"
 verification = "device"
-summary = "SM8750 UFS 4.0 SMMU read-only SystemOS/OS + persistent APFS Data overlay, Wave 80 1,536 MiB SystemOS + 384 MiB OS cache (afail=0, -43.6% decompression time), lun5_phys_wr=0, PR #403 swap-in I/O tier boost"
+summary = "SM8750 UFS 4.0 SMMU read-only SystemOS/OS + persistent APFS Data overlay, Wave 88b raw-deflate inflateInit2(-15) (-33.0% boot ufs_inf_ms to 26.0s) + 1,536 MiB SystemOS / 512 MiB OS cache, lun5_phys_wr=0, PR #403 swap-in I/O boost"
 
 [[area]]
 id = "gpu-adreno830"
 status = "verified"
 verification = "device"
-summary = "Adreno 830 GMU/HFI/SMMU/DCVS + AdrenoMetal/Turnip (dual CSSC=0), Wave 80 2,048 MiB GPU VRAM pool (fell_back=0, 1,671 MiB peak), shared system shader cache (1,317 files), Poster admission cap (MOUNT_FAIL=0, BO_FAIL=0)"
+summary = "Adreno 830 GMU/HFI/SMMU/DCVS + Wave 88 AdrenoMetal/Turnip (dual CSSC=0 unk=0, Wave 87 M36-4 GLIR OpenGL->Metal Clip-Z fix + M35-2 CVGLES NV12 -> Safari 116.62 FPS & Bilibili app 84.96% motion + PvZ 83.76 FPS), 2,048 MiB GPU VRAM pool, shared system shader cache"
 
 [[area]]
 id = "display-120hz"
 status = "verified"
 verification = "device"
-summary = "MIPI DSI 120Hz LTPO async scanout, hardware backlight, monotonic 120Hz DRR keepalive, 29-phase anim_bench avg 108.64-108.77 FPS, 4-phase mid-flight wave80_interrupt_bench avg 102.95 FPS (7.89 ms max fence), drr_panel_fail=0"
+summary = "MIPI DSI 120Hz LTPO async scanout, hardware backlight, Wave 81 Dynamic Island (island-notch-location=144) & PiP ADT + AutoRefresh guard + Wave 86 sched wake integration; wallpaper 100.87 FPS, cold settings 120.2 FPS, swipe 117.3-120.3 FPS, drr/bl fail=0"
 
 [[area]]
 id = "input-touch-buttons"
 status = "verified"
 verification = "device"
-summary = "Synaptics S3910 SPI/GPI touch + PMIC PON power/volume HID"
+summary = "Synaptics S3910 SPI/GPI touch + PMIC PON power/volume HID; Wave 88b early init at t~42s (-52s earlier) enabling immediate first-swipe unlock after fast 89.6s clean boot"
 
 [[area]]
 id = "wifi-awdl"
@@ -60,7 +60,7 @@ summary = "SM8750 MPSS + IPA dual physical SIM (DSDS), 4G/5G SA cellular data an
 id = "gnss-dual-triband"
 status = "verified"
 verification = "device"
-summary = "MPSS QMI_LOC 0x00E0 (multiband) + 0x00E7 (triband) + TLV 0x11/0x12/0x13 + xuanyuan-gnssd -> CoreLocation (10.6m indoors) & Safari navigator.geolocation (12.165m indoors), sig_mask=0x926d9, sv_vis=80, sv_trk=56, sv_dual_freq=18, zero fake coordinates"
+summary = "MPSS QMI_LOC 0x00E0 (multiband) + 0x00E7 (triband) + Wave 83b 300ms assistance pacing + xuanyuan-gnssd -> CoreLocation (10.72m) & Safari navigator.geolocation + Apple Maps live blue dot, zero fake coordinates"
 
 [[area]]
 id = "audio-haptics-torch"
@@ -84,13 +84,13 @@ summary = "SM8750 DWC3 SuperSpeedPlus Gen2 (operatingSSPlus=1, speedEnum=2), App
 id = "video-iris"
 status = "verified"
 verification = "device"
-summary = "SM8750 QcomIris hardware video decode pipeline"
+summary = "SM8750 QcomIris hardware video decode pipeline (H.264/HEVC/P010, AVPlayer, Safari Bilibili 151 frames + Bilibili app 319 frames verified with live audio)"
 
 [[area]]
 id = "cpufreq-dcvs-coldperf"
 status = "verified"
 verification = "device"
-summary = "Wave 79+80 XuanyuanCpuFreq cold scaling (750ms touch boost) + A830Dcvs wake/touch/idle + 12 GiB RAM / 2 GiB VRAM / 1.5 GiB UFS cache + shared system shader cache at /private/var/ngpu/NativeAdrenoMetal.cache"
+summary = "Wave 88b XuanyuanCpuFreq Boot Turbo (d0 3532 MHz / d1 4320 MHz, <78C guard, clean lockscreen ready in 89.59s / warm 74.47s) + Wave 86/87 Android-style xuanyuan-schedd/xy-schedctl + A830Dcvs + 12 GiB RAM / 2 GiB VRAM / 2 GiB UFS cache"
 
 [[area]]
 id = "camera-camss"

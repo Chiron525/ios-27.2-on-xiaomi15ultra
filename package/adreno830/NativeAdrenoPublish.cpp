@@ -126,6 +126,13 @@ extern "C" int boot_log_export_put(uint32_t,uint32_t,uint32_t,const void *,uint3
 /* DCVS (A830Dcvs.cpp, ARCHITECTURE 4.16): one call per accepted submission, lock-free (the wake boost and the idle detection). A weak
  * empty default keeps the shell linkable without the governor; A830Dcvs.cpp's definition replaces it. */
 extern "C" void adreno830_dcvs_submit(void);
+
+static volatile uint32_t gAppSubmits = 0;
+
+extern "C" uint32_t native_adreno_app_submits(void)
+{
+    return __atomic_load_n(&gAppSubmits, __ATOMIC_RELAXED);
+}
 enum : uint32_t {NativeAdrenoTunnelMagic=0x4e544e4c /* 'NTNL' */,NativeAdrenoExportMethod=0x7100,NativeAdrenoExportMaxPiece=3968,
                  NativeAdrenoMarkerDoorbell=0x7db0};
 extern "C" {volatile uint32_t native_adreno_export_stats[4];}   /* [0] pieces taken, [1] refused, [2] last generation, [3] its total bytes */
@@ -363,7 +370,7 @@ bool posterLimitReachedLocked(const char *opener)
         ++poster_live;
         if(!strncmp(box->name,opener,sizeof box->name))++same_poster_live;
     }
-    return same_poster_live>=1 || poster_live>=4;
+    return same_poster_live>=1 || poster_live>=2;
 }
 bool slotFree(unsigned s) {return !g.slots[s].connection && !g.slots[s].orphan;}
 bool anyOrphan()
@@ -377,14 +384,13 @@ bool anyOrphan()
  * and kept the dead connection's BOs and imports for good), at the end of a recovery, and once a second by native_adreno_client_tick. */
 void reapOrphans()
 {
-    CoreBox **orphans[NativeAdrenoMaxClients+1];
-    unsigned count=0;
-    for(unsigned s=0;s<NativeAdrenoMaxClients;++s)if(g.slots[s].orphan)orphans[count++]=&g.slots[s].orphan;
-    if(g.kernel_orphan)orphans[count++]=&g.kernel_orphan;
-    for(unsigned i=0;i<count;++i) {
-        CoreBox *box=*orphans[i];
-        if(box->core.releaseAll(&g.clock,0)!=kIOReturnSuccess)continue;
-        *orphans[i]=nullptr;
+    for(unsigned s=0;s<=NativeAdrenoMaxClients;++s) {
+        CoreBox *&orphan=s<NativeAdrenoMaxClients?g.slots[s].orphan:g.kernel_orphan;
+        CoreBox *box=orphan;
+        if(!box || box->core.releaseAll(&g.clock,0)!=kIOReturnSuccess)continue;
+        orphan=nullptr;
+        if(s<NativeAdrenoMaxClients && g.submit && slotFree(s))
+            g.submit->setClientRangeRoles(s, false, false);
         delete box;
         ++g.closed;
     }
@@ -547,6 +553,8 @@ IOReturn AGXDeviceUserClient::mount(bool kernel)
         }
     }
     if(!status) {
+        if (!kernel)
+            g.submit->setClientRangeRoles(slot, render_server, isBackgroundPoster(name_, sizeof name_));
         max_views_=box->core.capacity();
         box_=box;box=nullptr;lock_=lock;lock=nullptr;slot_=slot;kernel_=kernel;live_=true;opened_us_=nowUs();
         __atomic_store_n(&g_xuanyuan_iouc_map_hook,&AGXDeviceUserClient::mapHook,__ATOMIC_RELEASE);
@@ -695,6 +703,8 @@ IOReturn AGXDeviceUserClient::clientClose()
                 if(kernel_)g.kernel_orphan=box_;else if(slot_<NativeAdrenoMaxClients)g.slots[slot_].orphan=box_;
                 box_=nullptr;
             } else ++g.closed;
+            if(!kernel_ && slot_<NativeAdrenoMaxClients && g.submit && slotFree(slot_))
+                g.submit->setClientRangeRoles(slot_, false, false);
             native_adreno_metal_diag.closes=native_adreno_metal_diag.closes+1;
             if(NativeAdrenoClientRecord *record=kernel_?nullptr:clientRecord(name_)) {
                 record->closes=record->closes+1;record->slot=0xff;
@@ -916,6 +926,8 @@ IOReturn AGXDeviceUserClient::submit(uint32_t method,const void *input,size_t in
             IOReturn result=live_ && !closing_?box_->core.dispatch(method,input,input_size,output,output_size,&g.clock):
                 kIOReturnNotReady;
             if(result==NativeAdrenoSubmitRetry)*retry_fence=box_->core.retryFence();
+            if (result == kIOReturnSuccess && box_ && box_->core.source() != NativeAdrenoRingSourceRender)
+                __atomic_fetch_add(&gAppSubmits, 1u, __ATOMIC_RELAXED);
             IOLockUnlock(lock_);
             if(power)power->release();
             if(result==kIOReturnSuccess) {
@@ -1405,7 +1417,7 @@ extern "C" void native_adreno_note_property_read(const char *key)
 IOReturn NativeAdrenoGpuPublished::newUserClient(task_t owningTask,void *securityID,UInt32 type,
     OSDictionary *properties,IOUserClient **handler)
 {
-    { static uint32_t _xyOpenTrace; if (_xyOpenTrace++ < 32u) kprintf("XGPU OPEN gpu type=%u\n", unsigned(type)); }
+    { static uint32_t _xyOpenTrace; if (_xyOpenTrace++ < 4u) kprintf("XGPU OPEN gpu type=%u\n", unsigned(type)); }
     return native_adreno_new_user_client(this,owningTask,securityID,type,properties,handler,0);
 }
 

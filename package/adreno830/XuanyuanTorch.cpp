@@ -430,6 +430,12 @@ extern "C" int xuanyuan_torch_set_level(uint32_t permille, uint32_t *applied_out
     if (!s.ready || !s.writable || torch.quiesced || (s.broken && permille)) {
         rc = ENXIO;
     } else if (!permille) {
+        if (!s.lit && !s.level && !s.broken && !s.mod_en && !s.led_en &&
+            !s.it0 && !s.it3 && !s.faults && !s.timeouts && !s.overheated && !torch.offPending) {
+            if (applied_out) *applied_out = 0;
+            IOLockUnlock(lock);
+            return 0;
+        }
         if (!powerDown()) rc = EIO;
     } else if (s.faults || s.timeouts || torch.offPending) {
         // Latch every protection trip until reboot. A later brightness event

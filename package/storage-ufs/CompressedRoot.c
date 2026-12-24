@@ -153,69 +153,64 @@ static inline __attribute__((always_inline)) int read_chunk(const cr_volume *vol
     }
     if (codec) {
         const uint64_t t0 = inflate_ticks ? cr_ticks() : 0;
-        z_stream *stream = zstream_slot ? (z_stream *)(*zstream_slot) : NULL;
-        int init_ok = 0;
-        if (!stream) {
-            stream = (z_stream *)cr_alloc_zstream();
-            if (!stream) {
-                return -1;
+        uint8_t *in = cache->input;
+        // Sector integrity is covered by vr_verify_block. Skip the zlib
+        // wrapper and Adler-32 trailer for ordinary deflate streams.
+        const int use_raw = stored >= 6u && (in[0] & 0x0fu) == 8u &&
+            (in[0] >> 4) <= 7u &&
+            ((((unsigned)in[0] << 8) | (unsigned)in[1]) % 31u) == 0u &&
+            (in[1] & 0x20u) == 0u;
+        const uint32_t input_size = use_raw ? stored - 6u : stored;
+        void **raw_slot = use_raw ? zstream_slot : NULL;
+        z_stream temporary = {0};
+        z_stream *stream = &temporary;
+
+        if (raw_slot && *raw_slot) {
+            stream = (z_stream *)*raw_slot;
+            // inflateReset preserves the raw windowBits used at setup.
+            if (inflateReset(stream) != Z_OK) {
+                cr_inflate_free(stream);
+                *raw_slot = NULL;
+            }
+        }
+        if (!raw_slot || !*raw_slot) {
+            if (raw_slot) {
+                stream = (z_stream *)cr_alloc_zstream();
+                if (!stream)
+                    return -1;
             }
 #ifdef KERNEL
             stream->zalloc = cr_zalloc;
             stream->zfree = cr_zfree;
 #endif
-            if (inflateInit(stream) == Z_OK) {
-                init_ok = 1;
-                if (zstream_slot) {
-                    *zstream_slot = stream;
-                }
-            } else {
-                cr_free_zstream(stream);
+            const int init = use_raw ? inflateInit2(stream, -15) : inflateInit(stream);
+            if (init != Z_OK) {
+                if (raw_slot)
+                    cr_free_zstream(stream);
                 return -1;
             }
-        } else {
-            if (inflateReset(stream) == Z_OK) {
-                init_ok = 1;
-            } else {
-                inflateEnd(stream);
-                memset(stream, 0, sizeof(*stream));
-#ifdef KERNEL
-                stream->zalloc = cr_zalloc;
-                stream->zfree = cr_zfree;
-#endif
-                if (inflateInit(stream) == Z_OK) {
-                    init_ok = 1;
-                } else {
-                    cr_free_zstream(stream);
-                    *zstream_slot = NULL;
-                    return -1;
-                }
-            }
+            if (raw_slot)
+                *raw_slot = stream;
         }
-        (void)init_ok;
-        stream->next_in = cache->input;
-        stream->avail_in = stored;
+
+        stream->next_in = use_raw ? in + 2 : in;
+        stream->avail_in = input_size;
         stream->next_out = cache->decoded;
         stream->avail_out = expected;
         const int result = inflate(stream, Z_FINISH);
-        const int valid = result == Z_STREAM_END && stream->total_in == stored && stream->total_out == expected;
-        if (!zstream_slot) {
+        int valid = result == Z_STREAM_END && stream->total_in == input_size &&
+            stream->total_out == expected;
+        if (!raw_slot) {
             const int end = inflateEnd(stream);
-            cr_free_zstream(stream);
-            if (!valid || end != Z_OK) {
-                if (inflate_ticks) *inflate_ticks += cr_ticks() - t0;
-                return -1;
-            }
+            valid = valid && end == Z_OK;
         } else if (!valid) {
-            inflateEnd(stream);
-            cr_free_zstream(stream);
-            *zstream_slot = NULL;
-            if (inflate_ticks) *inflate_ticks += cr_ticks() - t0;
-            return -1;
+            cr_inflate_free(stream);
+            *raw_slot = NULL;
         }
-        if (inflate_ticks) {
+        if (inflate_ticks)
             *inflate_ticks += cr_ticks() - t0;
-        }
+        if (!valid)
+            return -1;
     }
     const uint64_t first = chunk * (CR_CHUNK_BYTES / CR_SECTOR_BYTES);
     if (verified) {

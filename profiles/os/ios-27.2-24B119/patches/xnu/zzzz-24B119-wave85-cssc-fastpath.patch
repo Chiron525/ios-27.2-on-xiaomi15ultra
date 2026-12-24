@@ -1,0 +1,29 @@
+--- a/osfmk/arm64/locore.s
++++ b/osfmk/arm64/locore.s
+@@ -1255,8 +1255,13 @@
+ 	add		sp, sp, #288
+ 	eret
+ 
+-	// x4 selects Rn/Rm. Only x6 and the BL link register change.
++	// x4 selects Rn/Rm. Clobbers x6, the BL link register and NZCV.
+ Lxy_cssc_get_x6:
++	cmp		x4, #8
++	b.hs	1f
++	ldr		x6, [sp, x4, lsl #3]
++	ret
++1:
+ 	adr		x6, Lxy_cssc_get_tbl
+ 	add		x6, x6, x4, lsl #3
+ 	br		x6
+@@ -1330,6 +1335,11 @@
+ 
+ 	// x5 selects Rd. Live registers are written only by their own entry.
+ Lxy_cssc_set_x6:
++	cmp		x5, #8
++	b.hs	1f
++	str		x6, [sp, x5, lsl #3]
++	ret
++1:
+ 	adr		x4, Lxy_cssc_set_tbl
+ 	add		x4, x4, x5, lsl #3
+ 	br		x4

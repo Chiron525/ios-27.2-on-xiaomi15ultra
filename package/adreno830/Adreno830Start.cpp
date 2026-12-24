@@ -288,6 +288,8 @@ IOReturn kMetalPrepare(Adreno830MetalReport *report)
      * (NativeAdrenoSandboxGrantList, NativeAdrenoPublish.h, the poster extensions among them). No Apple device identity is claimed. */
     accelerator->setProperty("MetalPluginName","NativeAdrenoMetal");
     accelerator->setProperty("MetalPluginClassName","NativeAdrenoMetalDevice");
+    accelerator->setProperty("IOGLESMetalBundleName","AppleMetalGLRenderer");
+    accelerator->setProperty("IOGLESDefaultUseMetal",kOSBooleanTrue);
     accelerator->setProperty("NativeSandboxGrantProcess","*");
     /* Every process's open, with the optional zzwc-native-adreno-sandbox-grant-all.patch (inert without it; NativeAdrenoPublish.h). */
     if(NativeAdrenoSandboxGrantAll)accelerator->setProperty("NativeSandboxGrantAll",kOSBooleanTrue);

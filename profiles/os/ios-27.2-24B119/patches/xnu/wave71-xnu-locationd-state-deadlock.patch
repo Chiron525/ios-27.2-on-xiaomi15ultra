@@ -1,0 +1,60 @@
+Prevent the locationd SCNetworkReachability/libsystem_trace AB-BA deadlock.
+Adapted from UniXNU ecc63a1 to iOS 27.2 (24B119) exec_extract_strings.
+locationd-state-fix defaults to 1. Set it to 0 to disable injection.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7017,6 +7017,52 @@ exec_extract_strings(struct image_params *imgp)
+ 		imgp->ip_argspace -= new_ptr_size; /* to hold envv[] entry */
+ 		imgp->ip_envc++;
+ 	}
++
++	/*
++	 * Prevent locationd AB-BA deadlock between main-thread
++	 * SCNetworkReachability (reachPerformAndUnlock -> CLDispatchSilo sync) and
++	 * libsystem_trace os_state state dumps (locationd-state-fix=1 default; 0 disables).
++	 */
++	{
++		static const char kLocdArg[] __attribute__((section("__DATA_CONST,__const"))) = "locationd-state-fix";
++		static const char kLocdPath[] __attribute__((section("__DATA_CONST,__const"))) = "/usr/libexec/locationd";
++		static const char kLocdEnv[] __attribute__((section("__DATA_CONST,__const"))) = "OS_ACTIVITY_MODE=off";
++		static int locd_fix_enabled = -1;
++		const char *exec_path = imgp->ip_strings + strlen(EXECUTABLE_KEY);
++		if (strcmp(exec_path, kLocdPath) == 0) {
++			int enabled = __atomic_load_n(&locd_fix_enabled, __ATOMIC_RELAXED);
++			if (enabled < 0) {
++				int v = 1;
++				PE_parse_boot_argn(kLocdArg, &v, sizeof(v));
++				enabled = (v != 0) ? 1 : 0;
++				__atomic_store_n(&locd_fix_enabled, enabled, __ATOMIC_RELAXED);
++			}
++			if (enabled != 0) {
++				const size_t key_len = sizeof("OS_ACTIVITY_MODE=") - 1;
++				bool has_env = false;
++				for (const char *cur = imgp->ip_endargv; cur < imgp->ip_strendp;) {
++					size_t slen = strlen(cur);
++					if (strncmp(cur, kLocdEnv, key_len) == 0) {
++						has_env = true;
++						break;
++					}
++					cur += slen + 1;
++				}
++				if (!has_env) {
++					error = exec_add_user_string(imgp, CAST_USER_ADDR_T(kLocdEnv), UIO_SYSSPACE, TRUE);
++					if (error) {
++						goto bad;
++					}
++					if (imgp->ip_argspace < new_ptr_size) {
++						error = E2BIG;
++						goto bad;
++					}
++					imgp->ip_argspace -= new_ptr_size;
++					imgp->ip_envc++;
++				}
++			}
++		}
++	}
+ 
+ 	/* Save space for envv[] NULL terminator */
+ 	if (imgp->ip_argspace < new_ptr_size) {

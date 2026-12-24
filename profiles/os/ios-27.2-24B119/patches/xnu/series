@@ -59,8 +59,29 @@ zzzz-24B119-phase3-coldboot-lock-timeouts.patch
 zzzz-24B119-phase3-interrupt-masked-trace-mode.patch
 zzzz-24B119-phase3-iris-videodecoder.patch
 # Wave 79c: iOS shared system shader cache mount + upstream PR #403 swap-in I/O priority
+# Wave 71/74: locationd state deadlock & dyld pager src release
+wave71-xnu-locationd-state-deadlock.patch
+wave74-xnu-dyld-pager-src-release.patch
 zzzz-24B119-wave79-system-shader-cache.patch
 zzzz-24B119-wave79-swapin-io-priority.patch
 # Wave 80: 40-page 4K bootstrap tables (16 GiB) + 12 GiB !ARM_LARGE_MEMORY KVA budget
 zzzz-24B119-wave80-4k-bootstrap-16g.patch
 zzzz-24B119-wave80-12g-kva-budget.patch
+# Wave 79c/82-86 (Boot 444): KPI388, CSSC zero-spill/fastpath, early return, commpage/SSBS/NECP/panic guards, ktrace/TG isolation, Android sched compat
+zzzz-24B119-wave79c-kpi388.patch
+zzzz-24B119-wave82-cssc-zero-spill.patch
+zzzz-24B119-wave83-early-return.patch
+zzzz-24B119-wave86-android-sched-compat.patch
+arm64-commpage-crypto-from-isar0.patch
+arm64-user-ssbs-default.patch
+necp-signing-id-without-appid.patch
+iokit-platform-serial-string.patch
+arm-save-panic-info-null-guard.patch
+pe-nested-panic-null-info.patch
+shutdown-initproc-fault-and-proc-rele-guard.patch
+zzzz-24B119-wave84-no-fp-flags.patch
+native-ktrace-bg-policy.patch
+zzzz-24B119-wave85-ktrace-direct-config.patch
+arm64-connectivity-tg-isolation.patch
+zzzz-24B119-wave85-cssc-fastpath.patch
+zzzz-24B119-wave85-no-fp-flags.patch

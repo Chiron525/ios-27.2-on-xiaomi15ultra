@@ -1,0 +1,156 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -541,6 +541,153 @@
+     __DECONST(uint32_t *, &xy_return_now), 0,
+     "Trigger early PSCI return when xy-return-sec > 0");
+ 
++
++volatile uint32_t xy_sched_profile = 1;
++volatile uint32_t xy_sched_hint_active = 0;
++volatile uint64_t xy_sched_hint_until_ms = 0;
++volatile uint32_t xy_sched_d0_min_mhz = 0, xy_sched_d0_max_mhz = 0;
++volatile uint32_t xy_sched_d1_min_mhz = 0, xy_sched_d1_max_mhz = 0;
++volatile uint32_t xy_sched_gpu_touch_mhz = 607;
++volatile uint32_t xy_sched_gpu_idle_ms = 80;
++volatile uint32_t xy_sched_drr_idle_ms = 0;
++volatile uint32_t xy_sched_policy_loaded = 0;
++volatile uint32_t xy_sched_hints_total = 0;
++volatile uint32_t xy_sched_hint_counts[8] = {0};
++
++void (*volatile xy_sched_wake_cb)(uint32_t hint_id, uint32_t dur_ms) = NULL;
++extern volatile uint32_t xuanyuan_gpu_live_diag[16];
++extern volatile uint32_t xyDrrCurrentHz;
++
++LCK_GRP_DECLARE(xy_sched_lock_group, "xy_sched");
++LCK_MTX_DECLARE(xy_sched_lock, &xy_sched_lock_group);
++
++uint64_t xy_sched_now_ms(void);
++uint64_t
++xy_sched_now_ms(void)
++{
++	uint64_t ns;
++	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++	return ns / 1000000ULL;
++}
++
++struct xy_sched_knob {
++	volatile uint32_t *value;
++	int min;
++	int max;
++	bool allow_zero;
++};
++
++static int
++sysctl_xy_sched_knob SYSCTL_HANDLER_ARGS
++{
++	const struct xy_sched_knob *knob = arg1;
++	int value = (int)__atomic_load_n(knob->value, __ATOMIC_ACQUIRE);
++	int error = sysctl_handle_int(oidp, &value, 0, req);
++	if (error || !req->newptr) {
++		return error;
++	}
++	if (!knob->allow_zero || value != 0) {
++		value = value < knob->min ? knob->min : value;
++		value = value > knob->max ? knob->max : value;
++	}
++	__atomic_store_n(knob->value, (uint32_t)value, __ATOMIC_RELEASE);
++	return 0;
++}
++
++#define XY_SCHED_KNOB(name, lo, hi, zero) \
++	static struct xy_sched_knob name##_knob = { &name, lo, hi, zero }; \
++	SYSCTL_PROC(_kern, OID_AUTO, name, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, \
++	    &name##_knob, 0, sysctl_xy_sched_knob, "I", #name)
++
++XY_SCHED_KNOB(xy_sched_profile, 0, 3, false);
++XY_SCHED_KNOB(xy_sched_d0_min_mhz, 384, 3532, true);
++XY_SCHED_KNOB(xy_sched_d0_max_mhz, 384, 3532, true);
++XY_SCHED_KNOB(xy_sched_d1_min_mhz, 1017, 4320, true);
++XY_SCHED_KNOB(xy_sched_d1_max_mhz, 1017, 4320, true);
++XY_SCHED_KNOB(xy_sched_gpu_touch_mhz, 160, 832, false);
++XY_SCHED_KNOB(xy_sched_gpu_idle_ms, 40, 300, false);
++XY_SCHED_KNOB(xy_sched_drr_idle_ms, 110, 2000, true);
++XY_SCHED_KNOB(xy_sched_policy_loaded, 0, 1, false);
++
++#undef XY_SCHED_KNOB
++
++static int
++sysctl_xy_sched_hint SYSCTL_HANDLER_ARGS
++{
++	static const uint16_t defaults[8] = {0, 600, 1200, 800, 600, 2500, 2000, 2500};
++	lck_mtx_lock(&xy_sched_lock);
++	int value = xy_sched_now_ms() < xy_sched_hint_until_ms ? (int)xy_sched_hint_active : 0;
++	lck_mtx_unlock(&xy_sched_lock);
++	int error = sysctl_handle_int(oidp, &value, 0, req);
++	if (error || !req->newptr) {
++		return error;
++	}
++
++	const uint32_t packed = (uint32_t)value;
++	const uint32_t hint = packed & 0xffu;
++	uint32_t duration = (packed >> 8) & 0xffffu;
++	if (hint > 7 || (packed >> 24) != 0) {
++		return EINVAL;
++	}
++
++	lck_mtx_lock(&xy_sched_lock);
++	if (hint == 0) {
++		__atomic_store_n(&xy_sched_hint_active, 0, __ATOMIC_RELAXED);
++		__atomic_store_n(&xy_sched_hint_until_ms, 0, __ATOMIC_RELEASE);
++	} else {
++		duration = duration ? duration : defaults[hint];
++		duration = duration < 50 ? 50 : (duration > 5000 ? 5000 : duration);
++		__atomic_store_n(&xy_sched_hint_active, hint, __ATOMIC_RELAXED);
++		__atomic_store_n(&xy_sched_hint_until_ms, xy_sched_now_ms() + duration, __ATOMIC_RELEASE);
++		++xy_sched_hints_total;
++		++xy_sched_hint_counts[hint];
++	}
++	lck_mtx_unlock(&xy_sched_lock);
++
++	if (hint >= 1 && hint <= 5) {
++		void (*cb)(uint32_t, uint32_t) = __atomic_load_n(&xy_sched_wake_cb, __ATOMIC_ACQUIRE);
++		if (cb) {
++			cb(hint, duration);
++		}
++	}
++	return 0;
++}
++
++SYSCTL_PROC(_kern, OID_AUTO, xy_sched_hint, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_xy_sched_hint, "I", "Active scheduling hint or packed hint and duration");
++
++static int
++sysctl_xy_sched_stats SYSCTL_HANDLER_ARGS
++{
++	char stats[384];
++	lck_mtx_lock(&xy_sched_lock);
++	const uint64_t now = xy_sched_now_ms();
++	const uint64_t until = xy_sched_hint_until_ms;
++	const uint32_t hint = now < until ? xy_sched_hint_active : 0;
++
++#define XY_READ(value) __atomic_load_n(&(value), __ATOMIC_RELAXED)
++	snprintf(stats, sizeof(stats),
++	    "prof=%u hint=%u rem_ms=%u loaded=%u hints=%u c=%u,%u,%u,%u,%u,%u,%u "
++	    "d0=%u d1=%u gpu=%u gbusy=%u drr=%u td0=%d td1=%d tgpu=%d gtouch=%u gidle=%u drridle=%u",
++	    XY_READ(xy_sched_profile), hint, hint ? (uint32_t)(until - now) : 0,
++	    XY_READ(xy_sched_policy_loaded), xy_sched_hints_total,
++	    xy_sched_hint_counts[1], xy_sched_hint_counts[2], xy_sched_hint_counts[3],
++	    xy_sched_hint_counts[4], xy_sched_hint_counts[5], xy_sched_hint_counts[6],
++	    xy_sched_hint_counts[7], XY_READ(xuanyuan_gpu_live_diag[2]),
++	    XY_READ(xuanyuan_gpu_live_diag[3]), XY_READ(xuanyuan_gpu_live_diag[0]),
++	    XY_READ(xuanyuan_gpu_live_diag[1]), XY_READ(xyDrrCurrentHz),
++	    (int32_t)XY_READ(xuanyuan_gpu_live_diag[4]), (int32_t)XY_READ(xuanyuan_gpu_live_diag[5]),
++	    (int32_t)XY_READ(xuanyuan_gpu_live_diag[6]), XY_READ(xy_sched_gpu_touch_mhz),
++	    XY_READ(xy_sched_gpu_idle_ms), XY_READ(xy_sched_drr_idle_ms));
++#undef XY_READ
++
++	lck_mtx_unlock(&xy_sched_lock);
++	return SYSCTL_OUT(req, stats, strlen(stats) + 1);
++}
++
++SYSCTL_PROC(_kern, OID_AUTO, xy_sched_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_xy_sched_stats, "A", "Scheduling policy and live diagnostics");
++
+ static void
+ xuanyuan_debug_system_reset(void)
+ {

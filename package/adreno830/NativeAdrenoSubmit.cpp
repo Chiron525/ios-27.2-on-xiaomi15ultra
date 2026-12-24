@@ -144,13 +144,63 @@ NativeAdrenoSubmit::Job *NativeAdrenoSubmit::findLocked(uint32_t fence)
     if(fence)for(auto &job:jobs_)if(job.active && job.fence==fence)return &job;
     return nullptr;
 }
+void NativeAdrenoSubmit::setClientRangeRoles(uint32_t range, bool compositor, bool poster)
+{
+    if (range >= NativeAdrenoSubmitRanges) return;
+    NativeAdrenoSubmitGuard guard(this, NativeAdrenoSubmitLockRing);
+    const uint32_t bit = 1u << range;
+    compositor_ranges_ = (compositor_ranges_ & ~bit) | (compositor ? bit : 0u);
+    poster_ranges_ = (poster_ranges_ & ~bit) | (poster ? bit : 0u);
+}
+
 NativeAdrenoSubmit::Job *NativeAdrenoSubmit::slotLocked(uint32_t range)
 {
-    if(!jobs_[range].active)return &jobs_[range];
-    /* Admission control (ARCHITECTURE 4.17, 5.4): only the render server's range takes the shared slots. */
-    if(range)return nullptr;
-    for(uint32_t i=NativeAdrenoSubmitRanges;i<NativeAdrenoSubmitJobs;++i)if(!jobs_[i].active)return &jobs_[i];
-    return nullptr;
+    const uint32_t rangeBit = 1u << range;
+    if (poster_ranges_ & rangeBit) {
+        const uint32_t done = completedValue();
+        bool compositorActive = false, posterActive = false;
+        for (const auto &job : jobs_) {
+            if (!job.active || atOrAfter(done, job.fence)) continue;
+            const uint32_t owner = 1u << (job.queue / NativeAdrenoSubmitRangeQueues);
+            compositorActive |= (compositor_ranges_ & owner) != 0;
+            posterActive |= (rangeBit & owner) != 0;
+        }
+        if (compositorActive && posterActive) return nullptr;
+    }
+    if (!jobs_[range].active)
+        return &jobs_[range];
+
+    Job *shared = nullptr;
+    if (range == 0u) {
+        for (auto &job : jobs_) {
+            const size_t slot = &job - jobs_;
+            if (slot < NativeAdrenoSubmitRanges || job.active)
+                continue;
+            if (slot >= NativeAdrenoSubmitAppSharedEnd)
+                return &job;
+            if (!shared)
+                shared = &job;
+        }
+        return shared;
+    }
+
+    unsigned rangeActive = 0;
+    unsigned appSharedActive = 0;
+    bool renderActive = false;
+    for (auto &job : jobs_) {
+        const size_t slot = &job - jobs_;
+        const bool appShared = slot >= NativeAdrenoSubmitRanges && slot < NativeAdrenoSubmitAppSharedEnd;
+        if (job.active) {
+            const uint32_t owner = job.queue / NativeAdrenoSubmitRangeQueues;
+            rangeActive += owner == range;
+            appSharedActive += appShared && owner != 0u;
+            renderActive |= owner == 0u;
+        } else if (appShared && !shared) {
+            shared = &job;
+        }
+    }
+    const unsigned maxPerApp = renderActive ? 1u : 3u;
+    return rangeActive < maxPerApp && appSharedActive < 6u ? shared : nullptr;
 }
 bool NativeAdrenoSubmit::rangeOutstandingLocked(uint32_t first,uint32_t count) const
 {
@@ -274,8 +324,8 @@ IOReturn NativeAdrenoSubmit::submit(const NativeAdrenoSubmitBuffer *buffers,size
         for(size_t j=0;j<handle_count;++j)if(handles[j]==buffer.handle) {known=true;break;}
         if(!known)handles[handle_count++]=buffer.handle;
     }
-    /* A job slot: the range's own one, or (range 0) a shared one. Completed jobs are retired here only when that finds none: the
-     * fence interrupt's retire_call keeps the slots clean, the submit path does not walk the jobs (ARCHITECTURE 5.4). */
+    /* Prefer the range's own job slot. Saturated ranges can use the shared pool within
+     * their admission limits. Sweep completed jobs only if admission finds no slot. */
     Job *job=slotLocked(range);
     if(!job) {
         ++stats_.sweeps;

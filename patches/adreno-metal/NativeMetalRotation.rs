@@ -166,6 +166,7 @@ pub fn plan_rotated_surface(
 /// Lazily compiled `rotate_surface` compute pipeline cached per device.
 pub struct Rotator {
     pipeline: Mutex<Option<ComputePipelineState>>,
+    prewarm_started: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Rotator {
@@ -178,7 +179,21 @@ impl Rotator {
     pub fn new() -> Self {
         Self {
             pipeline: Mutex::new(None),
+            prewarm_started: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub fn prewarm_async(&self, registry: std::sync::Weak<crate::archive::Registry>, device: rt::Device) {
+        if self.prewarm_started.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("nmb-rotator-warm".into())
+            .spawn(move || {
+                if let Some(reg) = registry.upgrade() {
+                    let _ = reg.rotator.pipeline(&device);
+                }
+            });
     }
 
     pub fn pipeline(&self, device: &rt::Device) -> Result<ComputePipelineState, String> {

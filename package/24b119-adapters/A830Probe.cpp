@@ -1061,7 +1061,7 @@ void runNativeAdreno(A830Stage stop) {
         b.knobs.dcvs_min_mhz = 160;
         b.knobs.dcvs_max_mhz = 1100;
         // [24B119-THERMAL-V1]
-        b.knobs.ttarget = 90;
+        b.knobs.ttarget = 82;
         b.knobs.ddr_boot = 11u;
         b.knobs.ddr_floor = 2u;
         b.knobs.slumber = 2u;
@@ -6250,6 +6250,13 @@ void xuanyuan_gpu_deferred_body(unsigned seconds)
                 }
                 kprintf("XGPU XYTEST late done\n");
             }
+        }
+        // [24B119-WAVE88B-EARLY-TOUCH] Start touch, battery, and backlight right after early 20s ticks (~42s)
+        // instead of waiting 52s longer until usersTick == 2 (~94s), so fast boots unlock immediately!
+        xuanyuan_touch_s3910_start();
+        xuanyuan_battery_start();
+        if (xuanyuan_bl_diag[0] != 4u) {
+            xuanyuan_backlight27_start();
         }
         for (unsigned usersTick = 0; usersTick < 60; ++usersTick) {
             IOSleep(15000);

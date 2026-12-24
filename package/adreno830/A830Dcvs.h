@@ -97,24 +97,25 @@ struct A830DcvsConfig {
     uint32_t windowMs=8;               /* timer window when no TE arrives */
     uint32_t teTimeoutMs=50;            /* TEs older than this: back to the timer */
     uint16_t targetBusyPermille=660;
-    uint16_t upBusyPermille=760,upJump=2,upBoostPermille=1285,upMarginPermille=1030;
-    uint16_t downMarginPermille=890,downWindows=2,downWindowsAfterUp=2;
+    uint16_t upBusyPermille=760,upJump=2,upBoostPermille=1220,upMarginPermille=1040;
+    uint16_t downMarginPermille=880,downWindows=2,downWindowsAfterUp=2;
     uint32_t idleMs=150;
-    uint32_t wakeBoostKhz=525000,wakeBoostMs=150;
-    uint32_t touchBoostKhz=900000,touchHoldMs=750;
+    uint32_t wakeBoostKhz=475000,wakeBoostMs=100;
+    uint32_t touchBoostKhz=734000,touchHoldMs=700;
     uint16_t lateBusyPermille=500;
-    uint32_t lateHoldMs=200;
+    uint32_t lateHoldMs=450,lateFloorKhz=734000;
     uint32_t acdOffMaxKhz=734000;
-    uint32_t sustainKhz=1100000;         /* the highest level a burst reaches; 0 = none (every level at once) */
-    uint16_t sustainWindows=1;         /* saturated windows in a row at that level or above for one level more */
+    uint32_t sustainKhz=832000;         /* the highest level a burst reaches; 0 = none (every level at once) */
+    uint16_t sustainWindows=4;         /* saturated windows in a row at that level or above for one level more */
     /* thermal loop of the design profile (4.16) */
-    int32_t thermalTargetDeci=900;      /* pagani-gpu-ttarget (whole C on the command line, x 10 here) */
-    int32_t thermalBandDeci=40;         /* up only this far below the target; thermal pressure from here up */
+    int32_t thermalTargetDeci=820;      /* pagani-gpu-ttarget (whole C on the command line, x 10 here) */
+    int32_t thermalBandDeci=50;         /* up only this far below the target; thermal pressure from here up */
     uint32_t thermalTrendMs=500;        /* trend window; one down step at most per window */
     int32_t thermalTrendDeci=2;         /* filtered change over a trend window beyond +-this: rising / falling */
-    uint32_t thermalUpMs=1000;          /* up one level per this while the band below the target held */
-    uint32_t thermalFloorKhz=389000;    /* the loop's lowest ceiling outside an emergency */
-    uint32_t thermalEmergencyKhz=258000;/* Sm8750ThermalCritical (>= 105 C until below 100 C): at once */
+    uint32_t thermalUpMs=1500;          /* up one level per this while the band below the target held */
+    uint32_t thermalFloorKhz=525000;    /* the loop's lowest ceiling outside an emergency */
+    int32_t thermalEmergencyDeci=900;
+    uint32_t thermalEmergencyKhz=258000;/* Immediate emergency ceiling. */
     uint32_t thermalRecoverMs=500;      /* after an emergency: back up to the floor one level per this */
     uint32_t voteRetryMs=1000;
     uint32_t underrunHoldMs=10000;      /* bus-max and the raised host floor end after this long without growth */
@@ -196,6 +197,14 @@ private:
     void window(uint64_t now);
     uint8_t decide(uint64_t now,uint32_t busyPermille,bool active);
     void steer(uint64_t now);
+    bool anim120(uint64_t now, uint32_t drr) const;
+    bool trueIdle(uint64_t now, bool animating) const;
+    uint32_t wakeTouchKhz_ = 0;
+    uint32_t schedHint(uint64_t now) const;
+    uint32_t touchKhz() const;
+    uint32_t idleMs() const;
+    bool schedIdle(uint64_t now, uint32_t hint) const;
+    uint8_t wantedBus(uint64_t now, uint8_t level) const;
     uint8_t wanted(uint64_t now) const;   /* governor level with the running boosts, under the ceilings */
     void vote(uint64_t now,uint8_t level,uint8_t bus,uint32_t busyPermille);
     uint8_t fixedLevel() const;

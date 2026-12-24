@@ -29,6 +29,15 @@ void native_legacy_drr_wake(void);
 void xuanyuan_cpufreq_start(void);
 }
 
+extern "C" int32_t adreno830_thermal_state(uint32_t *flags) __attribute__((weak));
+
+extern "C" {
+extern volatile uint32_t xy_sched_profile, xy_sched_hint_active;
+extern volatile uint64_t xy_sched_hint_until_ms;
+extern volatile uint32_t xy_sched_d0_min_mhz, xy_sched_d0_max_mhz;
+extern volatile uint32_t xy_sched_d1_min_mhz, xy_sched_d1_max_mhz;
+}
+
 namespace {
 
 IOLock *gCpuFreqWakeLock = nullptr;
@@ -371,8 +380,10 @@ void cpufreqGovernorThread(void *, wait_result_t)
     uint8_t staleTicks[kCpus] = {};
 
     uint32_t seenTouches = pagani_input_touch_events;
-    const uint64_t bootBoostUntil = nowMs() + 120000ull;
-    uint64_t touchBoostUntil = nowMs() + 250ull;
+    const uint64_t bootStartMs = nowMs();
+    const uint64_t bootBoostUntil = bootStartMs + 75000ull;
+    bool bootDone = false;
+    uint64_t touchBoostUntil = nowMs() + 220ull;
     uint64_t lastTouchRefillMs = 0ull;
     uint32_t touchBoosts = 0;
     unsigned winMaxBusy[kDomains] = {};
@@ -390,6 +401,7 @@ void cpufreqGovernorThread(void *, wait_result_t)
     int32_t turboCreditMs[kDomains] = {20, 24};
     bool turboActive[kDomains] = {false, false};
     bool prevInteractive = false;
+    uint32_t prevHint = 0;
 
     for (;;) {
         const uint32_t curDrrHz = __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED);
@@ -470,33 +482,60 @@ void cpufreqGovernorThread(void *, wait_result_t)
             readClusterTempDeci(tsens1, tsens1Ok, 1u, 4u),
         };
 
+        const uint32_t profile = __atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE);
+        const uint32_t activeHint = profile &&
+            now < __atomic_load_n(&xy_sched_hint_until_ms, __ATOMIC_ACQUIRE) ?
+            __atomic_load_n(&xy_sched_hint_active, __ATOMIC_RELAXED) : 0u;
+        const int32_t rechargeCap = profile == 2u ? 420 : 260;
+        if (activeHint != prevHint && activeHint >= 1u && activeHint <= 4u) {
+            const int32_t launch[2] = {900, 1100};
+            const int32_t anim[2] = {500, 650};
+            const int32_t scroll[2] = {420, 560};
+            const int32_t *credit = activeHint == 2u ? launch : (activeHint == 3u ? anim : scroll);
+            const int32_t cap = profile == 2u ? 1500 : 1200;
+            for (unsigned d = 0; d < kDomains; ++d) {
+                if (tempDeci[d] < 760) {
+                    const int32_t refill = credit[d] + (profile == 2u ? 200 : 0);
+                    if (turboCreditMs[d] < refill)
+                        turboCreditMs[d] = refill < cap ? refill : cap;
+                    turboActive[d] = true;
+                }
+            }
+        }
+        prevHint = activeHint;
+
         const uint32_t curTouches = pagani_input_touch_events;
         if (curTouches != seenTouches) {
             seenTouches = curTouches;
             if (now >= touchBoostUntil || now >= lastTouchRefillMs + 80ull) {
-                const int32_t touchCredit[kDomains] = {600, 700};
+                const int32_t touchCredit[kDomains] = {profile ? 400 : 260, profile ? 520 : 300};
+                const int32_t touchCap = profile ? 600 : 360;
                 for (unsigned d = 0; d < kDomains; ++d) {
-                    if (tempDeci[d] < 800) {
+                    if (tempDeci[d] < 740) {
                         if (turboCreditMs[d] < touchCredit[d])
-                            turboCreditMs[d] = touchCredit[d];
-                        if (turboCreditMs[d] > 800)
-                            turboCreditMs[d] = 800;
+                            turboCreditMs[d] = touchCredit[d] < touchCap ? touchCredit[d] : touchCap;
+                        if (!profile && turboCreditMs[d] > touchCap)
+                            turboCreditMs[d] = touchCap;
                         turboActive[d] = true;
                     }
                 }
                 lastTouchRefillMs = now;
             }
-            touchBoostUntil = now + 900ull;
+            touchBoostUntil = now + 550ull;
             ++touchBoosts;
             native_legacy_drr_wake();
         }
 
+        if (touchBoosts > 0u && now >= bootStartMs + 25000ull)
+            bootDone = true;
+        const bool bootActive = !bootDone && (now < bootBoostUntil);
+
         const bool curInterLoop = (now < touchBoostUntil) ||
             (now < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED));
         if (curInterLoop && !prevInteractive) {
-            const int32_t interactiveCredit[kDomains] = {450, 550};
+            const int32_t interactiveCredit[kDomains] = {200, 240};
             for (unsigned d = 0; d < kDomains; ++d) {
-                if (tempDeci[d] < 800) {
+                if (tempDeci[d] < 740) {
                     if (turboCreditMs[d] < interactiveCredit[d])
                         turboCreditMs[d] = interactiveCredit[d];
                     turboActive[d] = true;
@@ -504,6 +543,10 @@ void cpufreqGovernorThread(void *, wait_result_t)
             }
         }
         prevInteractive = curInterLoop;
+
+        uint32_t gpuFlags = 0;
+        if (adreno830_thermal_state)
+            adreno830_thermal_state(&gpuFlags);
 
         for (unsigned d = 0; d < kDomains; ++d) {
             auto &st = dom[d];
@@ -521,61 +564,42 @@ void cpufreqGovernorThread(void *, wait_result_t)
                     st.lastThermStepMs = now;
                 }
             };
+            const auto clampTherm = [&](uint32_t capKhz) {
+                const unsigned capIdx = idxAtMostKhz(st, capKhz);
+                if (st.thermCap > capIdx)
+                    st.thermCap = capIdx;
+                st.lastThermStepMs = now;
+            };
             if (d == 0u) {
-                if (td >= 1010) {
-                    const unsigned capIdx = idxAtMostKhz(st, 1152000u);
-                    if (st.thermCap > capIdx)
-                        st.thermCap = capIdx;
-                    st.lastThermStepMs = now;
-                } else if (td >= 970) {
-                    const unsigned capIdx = idxAtMostKhz(st, 1363200u);
-                    if (st.thermCap > capIdx)
-                        st.thermCap = capIdx;
-                    st.lastThermStepMs = now;
-                } else if (td >= 940) {
-                    const unsigned capIdx = idxAtMostKhz(st, 1555200u);
-                    if (st.thermCap > capIdx)
-                        st.thermCap = capIdx;
-                    st.lastThermStepMs = now;
-                } else if (td >= 920) {
-                    const unsigned capIdx = idxAtMostKhz(st, 1785600u);
-                    if (st.thermCap > capIdx)
-                        st.thermCap = capIdx;
-                    st.lastThermStepMs = now;
-                } else if (td >= 880) {
-                    stepThermDown(2227200u, 200ull);
-                } else if (td >= 840) {
-                    stepThermDown(2745600u, 250ull);
-                } else if (td > -400 && td < 820) {
-                    stepThermUp(80ull);
-                }
-            } else if (td >= 1010) {
-                const unsigned capIdx = idxAtMostKhz(st, 1017600u);
-                if (st.thermCap > capIdx)
-                    st.thermCap = capIdx;
-                st.lastThermStepMs = now;
-            } else if (td >= 980) {
-                const unsigned capIdx = idxAtMostKhz(st, 1689600u);
-                if (st.thermCap > capIdx)
-                    st.thermCap = capIdx;
-                st.lastThermStepMs = now;
-            } else if (td >= 940) {
-                const unsigned capIdx = idxAtMostKhz(st, 2246400u);
-                if (st.thermCap > capIdx)
-                    st.thermCap = capIdx;
-                st.lastThermStepMs = now;
+                if (td >= 960)
+                    clampTherm(1152000u);
+                else if (td >= 900)
+                    clampTherm(1363200u);
+                else if (td >= 840)
+                    clampTherm(1555200u);
+                else if (td >= 780)
+                    stepThermDown(1785600u, 250ull);
+                else if (td >= 760)
+                    stepThermDown(2227200u, 400ull);
+                else if (td > -400 && td < 740)
+                    stepThermUp(120ull);
+            } else if (td >= 960) {
+                clampTherm(1017600u);
             } else if (td >= 900) {
-                stepThermDown(2841600u, 200ull);
-            } else if (td >= 860) {
-                stepThermDown(3283200u, 250ull);
-            } else if (td > -400 && td < 840) {
-                stepThermUp(80ull);
+                clampTherm(1689600u);
+            } else if (td >= 840) {
+                clampTherm(2035200u);
+            } else if (td >= 800) {
+                stepThermDown(2438400u, 250ull);
+            } else if (td >= 780) {
+                stepThermDown(2841600u, 400ull);
+            } else if (td > -400 && td < 760) {
+                stepThermUp(120ull);
             }
 
             const bool animActive = (now < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED));
             const bool freshTouch = (now < touchBoostUntil);
             const bool interactive = freshTouch || animActive;
-            const bool bootActive = (now < bootBoostUntil);
             const uint32_t drrHz = __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED);
             const unsigned busy = maxBusy[d];
             const unsigned avgB = avgBusy[d];
@@ -583,30 +607,30 @@ void cpufreqGovernorThread(void *, wait_result_t)
             const int32_t stepMs = (dtMs > 100ull) ? 100 : static_cast<int32_t>(dtMs);
 
             if (d == 0u) {
-                if (curKhz > 2227200u) {
+                if (curKhz > 1996800u) {
                     turboCreditMs[0] -= stepMs;
                     if (turboCreditMs[0] <= 0) {
                         turboCreditMs[0] = 0;
                         turboActive[0] = false;
                     }
-                } else if (avgB < 280u && td < 780 && turboCreditMs[0] < 600) {
+                } else if (avgB < 280u && td < 700 && turboCreditMs[0] < rechargeCap) {
                     turboCreditMs[0] += stepMs;
-                    if (turboCreditMs[0] > 600)
-                        turboCreditMs[0] = 600;
+                    if (turboCreditMs[0] > rechargeCap)
+                        turboCreditMs[0] = rechargeCap;
                     if (turboCreditMs[0] >= 40)
                         turboActive[0] = true;
                 }
             } else {
-                if (curKhz > 2841600u) {
+                if (curKhz > 2438400u) {
                     turboCreditMs[1] -= stepMs;
                     if (turboCreditMs[1] <= 0) {
                         turboCreditMs[1] = 0;
                         turboActive[1] = false;
                     }
-                } else if (busy < 460u && td < 780 && turboCreditMs[1] < 600) {
+                } else if (busy < 460u && td < 700 && turboCreditMs[1] < rechargeCap) {
                     turboCreditMs[1] += stepMs;
-                    if (turboCreditMs[1] > 600)
-                        turboCreditMs[1] = 600;
+                    if (turboCreditMs[1] > rechargeCap)
+                        turboCreditMs[1] = rechargeCap;
                     if (turboCreditMs[1] >= 40)
                         turboActive[1] = true;
                 }
@@ -614,27 +638,35 @@ void cpufreqGovernorThread(void *, wait_result_t)
 
             unsigned wantIdx = 0u;
             if (d == 0u) {
-                if (busy < 220u) {
-                    // Instant Race-to-Idle drop straight to 384 MHz!
+                if (bootActive) {
+                    if (busy >= 450u)
+                        wantIdx = idxAtMostKhz(st, (td < 760) ? 3532800u : 2918400u);
+                    else if (busy >= 220u)
+                        wantIdx = idxAtMostKhz(st, (td < 760) ? 2918400u : 2227200u);
+                    else if (busy >= 80u)
+                        wantIdx = idxAtMostKhz(st, 2227200u);
+                    else
+                        wantIdx = idxAtMostKhz(st, 1555200u);
+                } else if (busy < 180u) {
                     wantIdx = 0u;
                 } else if (interactive) {
-                    if (((avgB >= 300u && busy >= 780u) || busy >= 750u) && turboActive[0]) {
-                        // Genuine heavy foreground burst (multi-core or single-thread 120Hz stall): credit-limited peak up to 3.53 GHz.
-                        const uint64_t boostKhz = static_cast<uint64_t>(curKhz) * 1600ull / 1000ull;
-                        wantIdx = idxAtLeastKhz(st, boostKhz > 2918400u ? boostKhz : 2918400u);
+                    if (((avgB >= 300u && busy >= 780u) || busy >= 820u) && turboActive[0]) {
+                        wantIdx = idxAtMostKhz(st, 2745600u);
                     } else {
                         const unsigned effBusy = (busy >= 500u) ? busy :
                             ((avgB >= 240u) ? busy : ((avgB * 3u > 1000u) ? 1000u : (avgB * 3u)));
-                        wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * effBusy / 820ull);
-                        uint32_t floorKhz = (effBusy >= 420u) ? 1363200u : 0u;
-                        uint32_t capKhz = 1555200u;
+                        wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * effBusy / 840ull);
+                        uint32_t floorKhz = 0u;
+                        uint32_t capKhz = 1363200u;
                         if (busy >= 700u) {
-                            floorKhz = 2534400u;
-                            capKhz = turboActive[0] ? 2918400u : floorKhz;
+                            floorKhz = 1996800u;
+                            capKhz = turboActive[0] ? 2534400u : 2227200u;
                         } else if (busy >= 500u) {
-                            floorKhz = capKhz = 2227200u;
+                            floorKhz = 1555200u;
+                            capKhz = 1996800u;
                         } else if (busy >= 320u) {
-                            floorKhz = capKhz = 1785600u;
+                            floorKhz = 1152000u;
+                            capKhz = 1555200u;
                         }
                         const unsigned cruiseFloor = idxAtLeastKhz(st, floorKhz);
                         if (wantIdx < cruiseFloor)
@@ -643,8 +675,6 @@ void cpufreqGovernorThread(void *, wait_result_t)
                         if (wantIdx > cruiseCap)
                             wantIdx = cruiseCap;
                     }
-                } else if (bootActive && busy < 750u) {
-                    wantIdx = idxAtMostKhz(st, (busy >= 600u) ? 2035200u : ((busy >= 300u) ? 1555200u : 1152000u));
                 } else {
                     // Let a busy single core ramp even when the rest of the cluster is idle.
                     const unsigned effBusy = (busy >= 750u) ? busy : ((avgB * 2u > 1000u) ? 1000u : (avgB * 2u));
@@ -658,30 +688,36 @@ void cpufreqGovernorThread(void *, wait_result_t)
                 }
             } else {
                 // d1 (2 Prime cores - SpringBoard / UIKit main thread)
-                if (busy < 60u || (busy < 220u && !(animActive && drrHz >= 120u))) {
-                    // Instant Race-to-Idle drop straight to 1017.6 MHz!
+                if (bootActive) {
+                    if (busy >= 350u)
+                        wantIdx = idxAtMostKhz(st, (td < 780) ? 4320000u : 3513600u);
+                    else if (busy >= 150u)
+                        wantIdx = idxAtMostKhz(st, 3513600u);
+                    else if (busy >= 40u)
+                        wantIdx = idxAtMostKhz(st, 2649600u);
+                    else
+                        wantIdx = idxAtMostKhz(st, 1689600u);
+                } else if (busy < 120u || (busy < 220u && !(animActive && drrHz >= 120u))) {
                     wantIdx = 0u;
                 } else if (interactive) {
-                    if (busy >= 650u && turboActive[1]) {
-                        // Heavy Prime burst: credit-limited peak up to 4.32 GHz.
-                        const uint64_t boostKhz = static_cast<uint64_t>(curKhz) * 1600ull / 1000ull;
-                        wantIdx = idxAtLeastKhz(st, boostKhz > 3513600u ? boostKhz : 3513600u);
+                    if (busy >= 750u && turboActive[1]) {
+                        wantIdx = idxAtMostKhz(st, 3513600u);
                     } else {
-                        wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * busy / 760ull);
+                        wantIdx = idxAtLeastKhz(st, static_cast<uint64_t>(curKhz) * busy / 800ull);
                         uint32_t floorKhz = 0u;
-                        if (busy >= 550u)
-                            floorKhz = 3129600u;
-                        else if (busy >= 400u)
-                            floorKhz = 2841600u;
+                        if (busy >= 600u)
+                            floorKhz = 2649600u;
+                        else if (busy >= 420u)
+                            floorKhz = 2246400u;
                         else if (busy >= 260u)
-                            floorKhz = 2438400u;
-                        else if (busy >= 60u && animActive && drrHz >= 120u)
-                            floorKhz = 2035200u;
+                            floorKhz = 1843200u;
+                        else if (busy >= 120u && animActive && drrHz >= 120u)
+                            floorKhz = 1478400u;
                         const unsigned cruiseFloor = idxAtLeastKhz(st, floorKhz);
                         if (wantIdx < cruiseFloor)
                             wantIdx = cruiseFloor;
                         if (!turboActive[1]) {
-                            const uint32_t d1CapKhz = (busy >= 550u) ? 3129600u : 2841600u;
+                            const uint32_t d1CapKhz = (busy >= 600u) ? 2841600u : 2438400u;
                             const unsigned cruiseCap = idxAtMostKhz(st, d1CapKhz);
                             if (wantIdx > cruiseCap)
                                 wantIdx = cruiseCap;
@@ -701,7 +737,8 @@ void cpufreqGovernorThread(void *, wait_result_t)
             }
 
             if (freshTouch) {
-                const unsigned touchFloor = idxAtLeastKhz(st, (d == 0u) ? 2035200u : 2841600u);
+                const uint32_t touchKhz = d == 0u ? (profile ? 1152000u : 1555200u) : 1843200u;
+                const unsigned touchFloor = idxAtLeastKhz(st, touchKhz);
                 if (wantIdx < touchFloor)
                     wantIdx = touchFloor;
             }
@@ -713,6 +750,86 @@ void cpufreqGovernorThread(void *, wait_result_t)
                     if (wantIdx > idleCapIdx)
                         wantIdx = idleCapIdx;
                 }
+            }
+
+            if (drrHz > 0u && drrHz <= 10u && !interactive && !bootActive) {
+                // On a static LTPO display, cap a single busy core without changing interactive ramp-up.
+                if (d == 0u && avgB < 240u) {
+                    const unsigned cap = idxAtMostKhz(st, 1363200u);
+                    if (wantIdx > cap)
+                        wantIdx = cap;
+                } else if (d == 1u && avgB < 500u) {
+                    const unsigned cap = idxAtMostKhz(st, 2246400u);
+                    if (wantIdx > cap)
+                        wantIdx = cap;
+                }
+            }
+
+            if (profile) {
+                const bool prime = d == 1u;
+                uint32_t floor = 0, cap = 0;
+                const uint32_t effHint = (freshTouch && (activeHint == 6u || activeHint == 7u)) ? 0u : activeHint;
+                switch (effHint) {
+                case 2: // Launch
+                    floor = prime ? (busy >= 450u && td < 740 ? 4089600u : 3283200u)
+                                  : (busy >= 500u ? 2745600u : 2227200u);
+                    break;
+                case 3: // Home and recents
+                    floor = prime ? (busy >= 550u ? 3513600u : 2438400u)
+                                  : (busy >= 600u ? 2227200u : 1785600u);
+                    break;
+                case 1:
+                case 4: // Interaction and fast scroll
+                    floor = prime ? (busy >= 500u ? 3513600u : 2246400u) : 1152000u;
+                    break;
+                case 5: // Game and sustained GPU work
+                    floor = prime ? (td < 740 && busy >= 500u ? 3513600u : 2841600u)
+                                  : (busy >= 550u ? 2745600u : 1996800u);
+                    break;
+                case 7:
+                    if (!bootActive && busy < (prime ? 700u : 750u))
+                        cap = prime ? 2438400u : 1785600u;
+                    break;
+                case 6:
+                    if (!bootActive && drrHz <= 30u && busy < (prime ? 650u : 750u))
+                        cap = prime ? 1017600u : (avgB < 180u ? 556800u : 748800u);
+                    break;
+                }
+                if (profile == 2u && (interactive || (activeHint >= 1u && activeHint <= 5u))) {
+                    const uint32_t interactiveFloor = prime ? 2438400u : 1555200u;
+                    if (floor < interactiveFloor)
+                        floor = interactiveFloor;
+                }
+                if (profile == 3u && !freshTouch && busy < 850u) {
+                    const uint32_t powerCap = prime ? 2246400u : 1785600u;
+                    if (!cap || cap > powerCap)
+                        cap = powerCap;
+                }
+                const uint32_t userMin = __atomic_load_n(
+                    prime ? &xy_sched_d1_min_mhz : &xy_sched_d0_min_mhz, __ATOMIC_RELAXED) * 1000u;
+                const uint32_t userMax = __atomic_load_n(
+                    prime ? &xy_sched_d1_max_mhz : &xy_sched_d0_max_mhz, __ATOMIC_RELAXED) * 1000u;
+                if (userMin > floor)
+                    floor = userMin;
+                // Userspace expresses the maximum in the same whole MHz as the diagnostics.
+                if (userMax && (!cap || userMax + 999u < cap))
+                    cap = userMax + 999u;
+                if (floor) {
+                    const unsigned idx = idxAtLeastKhz(st, floor);
+                    if (wantIdx < idx)
+                        wantIdx = idx;
+                }
+                if (cap) {
+                    const unsigned idx = idxAtMostKhz(st, cap);
+                    if (wantIdx > idx)
+                        wantIdx = idx;
+                }
+            }
+
+            if (gpuFlags & 2u) { // A830ThermalLimiting
+                const unsigned gpuCap = idxAtMostKhz(st, d == 0u ? 2227200u : 2649600u);
+                if (wantIdx > gpuCap)
+                    wantIdx = gpuCap;
             }
 
             unsigned nextIdx = wantIdx;

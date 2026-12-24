@@ -36,7 +36,7 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask,void *securityID,UInt32
     /* sheng-gpu-metal-opens: connections ever granted to each process that runs the plugin (0 = unlimited; ARCHITECTURE 3.6). */
     unsigned limit=40;
     PE_parse_boot_argn("sheng-gpu-metal-opens",&limit,sizeof(limit));
-    { static uint32_t _xyOpenTrace; if (_xyOpenTrace++ < 32u) kprintf("XGPU OPEN accel type=%u\n", unsigned(type)); }
+    { static uint32_t _xyOpenTrace; if (_xyOpenTrace++ < 4u) kprintf("XGPU OPEN accel type=%u\n", unsigned(type)); }
     return native_adreno_new_user_client(this,owningTask,securityID,type,properties,handler,limit);
 }
 OSObject *AGXAccelerator::copyProperty(const OSSymbol *key) const

@@ -577,10 +577,18 @@ if [[ ! -s "$STAGE_DIR/BOOTAA64.EFI" ]]; then
     echo "NOTE: standalone EFI/BOOT/BOOTAA64.EFI absent; build via scripts/build_uefi_wave80.sh or pass BOOTAA64_EFI=..."
 fi
 
-# Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs)
+# Patch ADT cleanly from the newly built payload ADT (zero dependency on prior ESPs):
+# Wave 80 (12 GiB RAM) -> Wave 81 (Dynamic Island + PiP)
 cp -f "$STAGE_DIR/kernel.macho.adt" "$STAGE_DIR/kernel.macho.adt.boot146.orig"
 WIFI_MAC_ADDR="$WIFI_MAC_ADDR" PYTHONPATH="$BOARD_REPO/scripts" python3 -B "$BOARD_REPO/scripts/patch_adt_wave80.py" "$STAGE_DIR/kernel.macho.adt"
 rm -f "$STAGE_DIR/kernel.macho.adt.boot146.orig"
+if [[ -f "$BOARD_REPO/scripts/patch_adt_wave81.py" ]]; then
+    mv -f "$STAGE_DIR/kernel.macho.adt" "$STAGE_DIR/kernel.macho.adt.wave80"
+    PYTHONPATH="$BOARD_REPO/scripts" python3 -B "$BOARD_REPO/scripts/patch_adt_wave81.py" \
+        --in "$STAGE_DIR/kernel.macho.adt.wave80" \
+        --out "$STAGE_DIR/kernel.macho.adt"
+    rm -f "$STAGE_DIR/kernel.macho.adt.wave80"
+fi
 
 # Build or import 16 GiB Drivers/DarwinBoot.efi
 if [[ -n "$DARWINBOOT_EFI" && -f "$DARWINBOOT_EFI" ]]; then

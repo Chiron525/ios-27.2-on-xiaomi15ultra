@@ -25,7 +25,7 @@ constexpr uint16_t kQueries[] = {kSupported, kGetLock, kGetMode, kGetNmea, kOrbi
 constexpr uint16_t kSessionCommands[] = {kSetLock, kInjectUtc, kRegEvents, kSetMode, kSetNmea,
                                          kSetMultiband, kSetTriband, kStart};
 constexpr unsigned kQueryCount = sizeof(kQueries) / sizeof(kQueries[0]);
-constexpr uint64_t kPaceMs = 1000, kTimeoutMs = 3000;
+constexpr uint64_t kPaceMs = 300, kOrbitTimeoutMs = 1000, kTimeoutMs = 3000;
 constexpr unsigned kRetries = 3;
 constexpr uint32_t kLockNone = 1;
 constexpr int kTransport = -4;
@@ -68,6 +68,7 @@ struct State {
     unsigned ctrlGeneration = 0, reqTime = 0, reqOrbits = 0, reqPos = 0;
     unsigned injectedPositionOk = 0, orbitPartsOk = 0;
     Result injectedPosition, injectedOrbits, injectedUtc;
+    uint64_t injectedUtcMs = 0, injectedUtcUptimeMs = 0;
     bool loggedPosition = false, loggedSatellites = false;
     bool capturedPositionLayout = false, capturedSatelliteLayout = false;
     bool startSent = false, running = false, stopNeeded = false;
@@ -90,6 +91,7 @@ struct Exchange {
     bool needInd = false;
     Result result;
     uint64_t deadline = 0;
+    bool assistance = false;
 };
 
 lck_grp_t gLockGroup;
@@ -196,6 +198,7 @@ struct Packet {
 
 struct Assistance {
     uint16_t msg = 0, part = 0;
+    uint64_t utcMs = 0, utcUptimeMs = 0;
     Packet packet;
 };
 Assistance gAssist;
@@ -654,6 +657,10 @@ Result &assistResult(uint16_t msg)
 void finishAssistance(Result result)
 {
     assistResult(gAssist.msg) = result;
+    if (gAssist.msg == kInjectUtc && result.rc == 0) {
+        g.injectedUtcMs = gAssist.utcMs;
+        g.injectedUtcUptimeMs = gAssist.utcUptimeMs;
+    }
     if (result.rc == 0 && result.ind == 0) {
         if (gAssist.msg == kInjectPosition) ++g.injectedPositionOk;
         if (gAssist.msg == kInjectOrbits) ++g.orbitPartsOk;
@@ -668,10 +675,12 @@ void pollAssistance(uint64_t now)
         if (completed(now)) finishAssistance(completedResult());
         return;
     }
-    if (xuanyuan_efs_lun5_write_count() || !send(gAssist.msg, gAssist.packet, true, now))
+    if (xuanyuan_efs_lun5_write_count() || !send(gAssist.msg, gAssist.packet, true, now)) {
         finishAssistance({kTransport, kPending});
-    else if (gAssist.msg == kInjectOrbits)
-        gRequest.deadline = now + kPaceMs;
+    } else {
+        gRequest.assistance = true;
+        if (gAssist.msg == kInjectOrbits) gRequest.deadline = now + kOrbitTimeoutMs;
+    }
 }
 
 void pollSession(uint64_t now)
@@ -680,7 +689,7 @@ void pollSession(uint64_t now)
         g.stopNeeded = g.startSent;
         g.stopDeadline = now + kTimeoutMs;
         g.mode = 0;
-        if (gAssist.msg) finishAssistance({kTransport, kPending});
+        if (gAssist.msg && gAssist.msg != kInjectUtc) finishAssistance({kTransport, kPending});
         g.fixValid = false;
         gRequest = {};
         if (!g.stopNeeded) {
@@ -705,7 +714,13 @@ void pollSession(uint64_t now)
             return;
         }
     }
-    if (!g.ctrl || g.bootstage != 2) return;
+    if (g.bootstage != 2) return;
+    // UTC is a standalone exchange. Do not take over an outstanding session command.
+    if (gAssist.msg == kInjectUtc && (!gRequest.msg || gRequest.assistance)) {
+        pollAssistance(now);
+        return;
+    }
+    if (!g.ctrl) return;
     if (g.running) {
         pollAssistance(now);
         return;
@@ -754,14 +769,16 @@ void pollSession(uint64_t now)
         if (!retryRegistration) ++g.command;
     }
 
-    uint64_t utcMs = 0;
+    if (gAssist.msg == kInjectUtc) {
+        pollAssistance(now);
+        return;
+    }
     if (kSessionCommands[g.command] == kSetLock && g.lockType == kLockNone) ++g.command;
+    struct timespec ts = {};
+    const bool injectedUtc = g.injectedUtc.rc == 0;
     if (kSessionCommands[g.command] == kInjectUtc) {
-        struct timespec ts;
         nanotime(&ts);
-        if (ts.tv_sec >= 1577836800)
-            utcMs = uint64_t(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
-        else
+        if ((!injectedUtc && ts.tv_sec < 1767225600) || xuanyuan_efs_lun5_write_count())
             ++g.command;
     }
     // The optional band settings must never block the session or run after a LUN5 write.
@@ -777,9 +794,15 @@ void pollSession(uint64_t now)
     case kSetLock:
         packet.number(0x01, 4, kLockNone);
         break;
-    case kInjectUtc:
-        packUtc(packet, utcMs, 2000);
+    case kInjectUtc: {
+        // Live UTC assistance does not update the kernel wall clock.
+        const uint64_t utcMs = injectedUtc ?
+            g.injectedUtcMs + (now - g.injectedUtcUptimeMs) :
+            uint64_t(ts.tv_sec) * 1000 + uint64_t(ts.tv_nsec) / 1000000;
+        const uint32_t uncertainty = injectedUtc ? 2000 : 5000;
+        packUtc(packet, utcMs, uncertainty);
         break;
+    }
     case kRegEvents: {
         constexpr uint64_t masks[] = {0x1f7, 0x187, 0x007};
         packet.number(0x01, 8, masks[g.fallback]);
@@ -1034,17 +1057,23 @@ static int gpsCtrl SYSCTL_HANDLER_ARGS
     return 0;
 }
 
-static int queueAssistance(uint16_t msg, const Packet &packet, const OrbitPart *orbit = nullptr)
+static int queueAssistance(uint16_t msg, const Packet &packet, const OrbitPart *orbit = nullptr,
+                           uint64_t utcMs = 0)
 {
     Guard lock;
-    if (!g.done || !g.ok || !g.running || g.mode != g.ctrl || g.bootstage != 2 || !gTx || !g.port ||
+    if (!g.done || !g.ok || g.bootstage != 2 || !gTx || !g.port ||
         xuanyuan_efs_lun5_write_count()) return ENXIO;
+    if (msg != kInjectUtc && (!g.running || g.mode != g.ctrl)) return ENXIO;
     if (gAssist.msg) return EBUSY;
     if (orbit && ((g.orbitFile && orbit->totalSize > g.orbitFile) ||
                   (g.orbitPart && orbit->dataLength > g.orbitPart))) return EINVAL;
     assistResult(msg) = {};
     gAssist.msg = msg;
     gAssist.part = orbit ? orbit->part : 0;
+    if (msg == kInjectUtc) {
+        gAssist.utcMs = utcMs;
+        gAssist.utcUptimeMs = uptimeMs();
+    }
     memcpy(gAssist.packet.bytes, packet.bytes, packet.used);
     gAssist.packet.used = packet.used;
     return 0;
@@ -1099,7 +1128,7 @@ static int gpsInject SYSCTL_HANDLER_ARGS
         if (!decimalToken(cursor, UINT64_MAX, utc) || !decimalToken(cursor, UINT32_MAX, uncertainty) ||
             *cursor || !utc) return EINVAL;
         packUtc(packet, utc, uncertainty ? uint32_t(uncertainty) : 2000);
-        return queueAssistance(kInjectUtc, packet);
+        return queueAssistance(kInjectUtc, packet, nullptr, utc);
     }
     return EINVAL;
 }

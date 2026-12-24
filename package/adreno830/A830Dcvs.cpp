@@ -12,6 +12,9 @@ volatile uint32_t pagani_input_touch_events;
 extern volatile uint32_t xuanyuan_gpu_live_diag[16];
 extern volatile uint32_t xyDrrCurrentHz;
 extern volatile uint64_t xyAnimActiveUntilMs;
+extern volatile uint32_t xy_sched_profile, xy_sched_hint_active;
+extern volatile uint64_t xy_sched_hint_until_ms;
+extern volatile uint32_t xy_sched_gpu_touch_mhz, xy_sched_gpu_idle_ms;
 /* The display's power as PaganiPanel publishes it from the display's power callback (bit 0: off; the count of changes above
  * it), read by the screen rule of A830PowerState (pagani-screenoff bit 1) only. Weak and zero (on) without the panel driver. */
 volatile uint32_t pagani_screen_state;
@@ -182,7 +185,8 @@ void A830Dcvs::updateWakeTargets()
 {
     const uint8_t top=ceiling();
     const uint8_t submit=min8(max8(levelAtLeast(config_.wakeBoostKhz),floor_),top);
-    const uint8_t touch=min8(max8(levelAtLeast(config_.touchBoostKhz),floor_),top);
+    wakeTouchKhz_ = touchKhz();
+    const uint8_t touch=min8(max8(levelAtLeast(wakeTouchKhz_),floor_),top);
     power_->setWakeTargets(submit,busOf(submit),touch,busOf(touch));
 }
 
@@ -244,6 +248,8 @@ uint64_t A830Dcvs::serviceTick(uint64_t now)
         if(!off && power_->screenOff())touchUntil_=now+ms(config_.touchHoldMs);
         power_->setScreenOff(off,now);
     }
+    if (touchKhz() != wakeTouchKhz_)
+        updateWakeTargets();
     sampleTouch(now);
     /* 3. Slumber, pre-wake, IFPC switch. */
     uint64_t next=power_->tick(now);
@@ -285,9 +291,12 @@ uint64_t A830Dcvs::serviceTick(uint64_t now)
         account(now);
         policy_=floor_;down_=saturated_=0;raisedLast_=false;
         publishThermal(false);   /* no sensor read while asleep: the CPU governor sees no GPU limit */
+        if (__atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE))
+            __atomic_store_n(&xuanyuan_gpu_live_diag[1], 0u, __ATOMIC_RELAXED);
         __atomic_store_n(&idle_,true,__ATOMIC_RELEASE);
         const uint8_t level=wanted(now);
-        power_->setTarget(level,busOf(level));
+        power_->setTarget(level, __atomic_load_n(&xy_sched_profile, __ATOMIC_RELAXED) ?
+            wantedBus(now, level) : busOf(level));
         /* Asleep: look at the touch counter every window so the pre-wake hides the wake in the finger's movement (not while the
          * display is off under the screen rule: touches do not wake the GPU then, and the display's ticks wake this thread). */
         if(power_->phase()==A830PowerSlumber && power_->config().touchPrewake && !power_->screenOff()) {
@@ -317,7 +326,7 @@ void A830Dcvs::sampleTouch(uint64_t now)
     if(power_->config().screenSlumber!=A830SlumberOff && power_->screenOff())return;
     ++stats_.touches;
     if(now>=touchUntil_)++stats_.touchBoosts;
-    touchUntil_=now+ms(config_.touchHoldMs);   /* held until 300 ms after the last touch */
+    touchUntil_=now+ms(config_.touchHoldMs);
     power_->noteTouch();
 }
 
@@ -374,14 +383,12 @@ void A830Dcvs::window(uint64_t now)
     if(late!=seenLate_) {
         stats_.lateFrames+=late-seenLate_;
         seenLate_=late;
-        const bool anim120Now = ((now < touchUntil_) ||
-            (now / 1000000ull < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED))) &&
-            __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED) >= 120u;
+        const bool anim120Now = anim120(now, __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED));
         if (anim120Now || busy >= 180u) {
             const uint8_t lateCap = min8(table_.count, sustainLevel_);
             const uint8_t baseLvl = max8(policy_, level_);
             if (baseLvl < lateCap || lateUntil_ <= now) {
-                lateLevel_ = min8(uint8_t(baseLvl + 2u), lateCap);
+                lateLevel_ = min8(max8(uint8_t(baseLvl + 2u), levelAtLeast(config_.lateFloorKhz)), lateCap);
                 lateUntil_ = now + ms(config_.lateHoldMs);
                 ++stats_.lateBoosts;
             }
@@ -396,9 +403,9 @@ uint8_t A830Dcvs::decide(uint64_t now,uint32_t busyPermille,bool active)
 {
     if(!config_.governor)return fixedLevel();
     /* Demand: the frequency that would have kept this window at the effective target busy. */
-    const bool anim120=((now<touchUntil_) || (now/1000000ull<__atomic_load_n(&xyAnimActiveUntilMs,__ATOMIC_RELAXED))) &&
-                       __atomic_load_n(&xyDrrCurrentHz,__ATOMIC_RELAXED)>=120u;
-    const uint32_t effTargetBusy = (anim120 && level_ < levelAtLeast(1100000u)) ? 400u : config_.targetBusyPermille;
+    const bool animating = anim120(now, __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED));
+    const uint32_t effTargetBusy = schedHint(now) == 7u && now >= touchUntil_ ?
+        560u : (animating ? 380u : config_.targetBusyPermille);
     const uint64_t current=khz(level_);
     const uint64_t demand=current*busyPermille/effTargetBusy;
     uint8_t policy=policy_;
@@ -427,14 +434,11 @@ uint8_t A830Dcvs::decide(uint64_t now,uint32_t busyPermille,bool active)
         const bool animNow=(now<touchUntil_) || (now/1000000ull<__atomic_load_n(&xyAnimActiveUntilMs,__ATOMIC_RELAXED));
         const uint8_t turboBase=levelAtLeast(525000u);
         const bool inTurbo=(policy>turboBase);
-        const bool anim120Down = animNow && __atomic_load_n(&xyDrrCurrentHz,__ATOMIC_RELAXED)>=120u;
+        const bool anim120Down = animating;
         const uint16_t needDown = anim120Down ? (raisedLast_ ? config_.downWindowsAfterUp : config_.downWindows) : ((!animNow || inTurbo) ? 1u : (raisedLast_ ? config_.downWindowsAfterUp : config_.downWindows));
         if(++down_>=needDown) {
             uint8_t target=max8(floor_,levelAtLeast(uint32_t(demand)));
             if (anim120Down) {
-                const uint32_t animFloorKhz = lastBusyPermille_ < 140u ? 734000u : (lastBusyPermille_ < 300u ? 832000u : 967000u);
-                const uint8_t animFloor=levelAtLeast(animFloorKhz);
-                if(target<animFloor)target=animFloor;
                 if(!inTurbo && policy>target+2u)target=uint8_t(policy-2u);
                 if(target<policy)policy=target;
             } else {
@@ -455,7 +459,7 @@ uint8_t A830Dcvs::decide(uint64_t now,uint32_t busyPermille,bool active)
     if(policy>limit) {policy=limit;++stats_.sustainHolds;}
     /* Idle: 64 ms without a submission and nothing in flight -> the floor. */
     const uint64_t lastSubmit=__atomic_load_n(&lastSubmitNs_,__ATOMIC_ACQUIRE);
-    if(!active && now-lastSubmit>=ms(config_.idleMs)) {
+    if(!active && now-lastSubmit>=ms(idleMs()) && trueIdle(now, animating)) {
         policy=floor_;down_=saturated_=0;raisedLast_=false;
         __atomic_store_n(&idle_,true,__ATOMIC_RELEASE);
     }
@@ -479,17 +483,67 @@ void A830Dcvs::steer(uint64_t now)
         }
     }
     const uint8_t level=wanted(now);
+    vote(now, level, wantedBus(now, level), lastBusyPermille_);
+}
+
+uint32_t A830Dcvs::schedHint(uint64_t now) const
+{
+    if (!__atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE) ||
+        now / NsPerMs >= __atomic_load_n(&xy_sched_hint_until_ms, __ATOMIC_ACQUIRE))
+        return 0;
+    const uint32_t hint = __atomic_load_n(&xy_sched_hint_active, __ATOMIC_RELAXED);
+    if (now < touchUntil_ && (hint == 6u || hint == 7u))
+        return 0u;
+    return hint;
+}
+
+uint32_t A830Dcvs::touchKhz() const
+{
+    const uint32_t mhz = __atomic_load_n(&xy_sched_gpu_touch_mhz, __ATOMIC_RELAXED);
+    return __atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE) && mhz >= 160u && mhz <= 832u ?
+        mhz * 1000u : config_.touchBoostKhz;
+}
+
+uint32_t A830Dcvs::idleMs() const
+{
+    const uint32_t configured = __atomic_load_n(&xy_sched_gpu_idle_ms, __ATOMIC_RELAXED);
+    return __atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE) && configured >= 40u && configured <= 300u ?
+        configured : config_.idleMs;
+}
+
+bool A830Dcvs::schedIdle(uint64_t now, uint32_t hint) const
+{
+    return hint == 6u && now >= touchUntil_ && now >= lateUntil_ &&
+        (lastBusyPermille_ < 200u || power_->phase() != A830PowerActive);
+}
+
+uint8_t A830Dcvs::wantedBus(uint64_t now, uint8_t level) const
+{
     uint8_t bus = busOf(level);
-    const uint32_t drr = __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED);
-    const uint64_t nowMs = now / 1000000ull;
-    const bool animActive = (now < touchUntil_) || (nowMs < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED));
-    const bool animBus = (drr >= 120u) && animActive && !__atomic_load_n(&idle_, __ATOMIC_ACQUIRE);
-    if (animBus && table_.ddrLevels > 1u) {
-        const uint8_t targetBus = static_cast<uint8_t>(table_.ddrLevels - 1u);
-        if (bus < targetBus)
-            bus = targetBus;
+    const bool animating = anim120(now, __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED));
+    const uint32_t hint = schedHint(now);
+    const uint8_t lastBus = table_.ddrLevels - 1u;
+    if (config_.governor && schedIdle(now, hint))
+        return min8(2u, lastBus);
+    if (animating || hint == 2u || hint == 3u || hint == 5u) {
+        const bool high = lastBusyPermille_ >= 450u || now < lateUntil_ || hint == 2u || hint == 5u;
+        bus = max8(bus, min8(high ? 10u : 8u, lastBus));
+    } else if (config_.governor && trueIdle(now, animating) && now >= wakeUntil_ &&
+               __atomic_load_n(&idle_, __ATOMIC_ACQUIRE)) {
+        bus = min8(2u, lastBus);
     }
-    vote(now, level, bus, lastBusyPermille_);
+    return bus;
+}
+
+bool A830Dcvs::anim120(uint64_t now, uint32_t drr) const
+{
+    return drr >= 120u && (now < touchUntil_ ||
+        now / 1000000ull < __atomic_load_n(&xyAnimActiveUntilMs, __ATOMIC_RELAXED));
+}
+
+bool A830Dcvs::trueIdle(uint64_t now, bool animating) const
+{
+    return !animating && lastBusyPermille_ < 150u && now >= touchUntil_ && now >= lateUntil_;
 }
 
 uint8_t A830Dcvs::wanted(uint64_t now) const
@@ -497,13 +551,53 @@ uint8_t A830Dcvs::wanted(uint64_t now) const
     if(!config_.governor)return fixedLevel();
     uint8_t level=policy_;
     if(now<wakeUntil_)level=max8(level,levelAtLeast(config_.wakeBoostKhz));
-    if(now<touchUntil_)level=max8(level,levelAtLeast(config_.touchBoostKhz));
+    if(now<touchUntil_) {
+        uint32_t touch = touchKhz();
+        if (__atomic_load_n(&xy_sched_profile, __ATOMIC_ACQUIRE) &&
+            (lastBusyPermille_ >= 400u || now < lateUntil_)) {
+            const uint32_t boost = lastBusyPermille_ >= 650u ? 832000u :
+                (lastBusyPermille_ >= 500u || now < lateUntil_ ? 734000u : 607000u);
+            if (touch < boost)
+                touch = boost;
+        }
+        level=max8(level,levelAtLeast(touch));
+    }
     if(now<lateUntil_)level=max8(level,lateLevel_);
     level=max8(level,floor_);
-    if (__atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED) <= 30u && now >= touchUntil_ &&
-        (__atomic_load_n(&idle_, __ATOMIC_ACQUIRE) || lastBusyPermille_ < 300u)) {
+    const uint32_t drr = __atomic_load_n(&xyDrrCurrentHz, __ATOMIC_RELAXED);
+    const bool animating = anim120(now, drr);
+    if (animating && lastBusyPermille_ >= 180u) {
+        const uint32_t animFloorKhz = lastBusyPermille_ >= 420u ? 734000u :
+                                     lastBusyPermille_ >= 300u ? 607000u : 475000u;
+        level = max8(level, levelAtLeast(animFloorKhz));
+    } else if (trueIdle(now, animating) && now >= wakeUntil_ &&
+               __atomic_load_n(&idle_, __ATOMIC_ACQUIRE)) {
+        level = levelAtMost(160000u);
+    } else if (drr <= 30u && !animating && now >= touchUntil_ && now >= lateUntil_ &&
+               lastBusyPermille_ < 250u) {
         const uint8_t idleCap = levelAtMost(222000u);
         if (level > idleCap) level = idleCap;
+    }
+    const uint32_t hint = schedHint(now);
+    switch (hint) {
+    case 2:
+        level = max8(level, levelAtLeast(734000u));
+        break;
+    case 3:
+        level = max8(level, levelAtLeast(lastBusyPermille_ >= 420u ? 734000u : 525000u));
+        break;
+    case 4:
+        level = max8(level, levelAtLeast(lastBusyPermille_ >= 350u ? 525000u : 342000u));
+        break;
+    case 5:
+        level = max8(level, levelAtLeast(607000u));
+        break;
+    case 6:
+        if (schedIdle(now, hint)) {
+            const bool idle = __atomic_load_n(&idle_, __ATOMIC_ACQUIRE);
+            level = min8(level, levelAtMost(idle ? 160000u : 222000u));
+        }
+        break;
     }
     /* The ceilings win over every boost. */
     return level>ceiling()?ceiling():level;
@@ -607,8 +701,9 @@ void A830Dcvs::thermalLoop(uint64_t now)
         trendRef16_=filtered16;trendAt_=now;
         decide=true;
     }
-    /* Emergency: the critical zone (105 C on the hottest reading, left below 100 C) drops at once and holds. */
-    if(thermal_.zone==Sm8750ThermalCritical) {
+    /* Apply the emergency ceiling immediately, with the existing cooldown band for recovery. */
+    if (thermal_.zone == Sm8750ThermalCritical || deci >= config_.thermalEmergencyDeci ||
+        (emergency_ && deci >= config_.thermalEmergencyDeci - config_.thermalBandDeci)) {
         if(!emergency_) {emergency_=true;++stats_.emergencies;}
         if(thermalCeiling_>emergencyLevel_)thermalCeiling_=emergencyLevel_;
         coolSince_=0;recoverAt_=now+ms(config_.thermalRecoverMs);
@@ -622,9 +717,13 @@ void A830Dcvs::thermalLoop(uint64_t now)
         return;
     }
     if(filtered16<=cool*16) {
-        /* At least 5 C below the target: up one level per 2 s of it (beyond the knob/ACD ceiling the steps change nothing). */
+        /* Shorten the dwell only when the raw and filtered readings are comfortably cool and the filtered trend is steady or falling. */
+        const int32_t fastCool = cool - 30 < 690 ? cool - 30 : 690;
+        const bool comfortablyCool = deci <= fastCool && filtered16 <= fastCool * 16 && trend_ <= 0;
+        const uint32_t dwellMs = comfortablyCool && config_.thermalUpMs >= 1500
+            ? config_.thermalUpMs - 500 : config_.thermalUpMs;
         if(!coolSince_)coolSince_=now;
-        else if(now-coolSince_>=ms(config_.thermalUpMs) && thermalCeiling_<table_.count) {
+        else if(now-coolSince_>=ms(dwellMs) && thermalCeiling_<table_.count) {
             ++thermalCeiling_;coolSince_=now;++stats_.thermalUps;
         }
         return;

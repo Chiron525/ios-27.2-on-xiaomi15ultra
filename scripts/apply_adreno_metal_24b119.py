@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply Xiaomi 15 Ultra 24B119 / Wave 79c patches onto UniXNU/AdrenoMetal (@bfb49d4e).
+"""Apply Xiaomi 15 Ultra 24B119 / Wave 88 (Boot 444) patches onto UniXNU/AdrenoMetal (@bfb49d4e).
 
 Applying this overlay is REQUIRED for iOS 27.2 (24B119 / iPhone19,7) `NativeAdrenoMetal.bundle`:
   - Updates QuartzCore 24B119 offsets (`0x1ee1a6314` EDR headroom & `0x1842b1074` `b +0x4c -> BGRA`
@@ -7,7 +7,9 @@ Applying this overlay is REQUIRED for iOS 27.2 (24B119 / iPhone19,7) `NativeAdre
     white-Apple hangs.
   - Installs XR10 shaders (`NativeXr10Shaders.h`, `NativeXr10Alpha.h`), rotation shader bridge
     (`NativeMetalRotation.rs`), metal2vulkan Wave 71/WC fallback patches (`bridge/patches/`),
-    and Wave 79c iOS shared system shader cache (`SharedShaderCache.h`, `CacheExport.h`).
+    Wave 79c iOS shared system shader cache (`SharedShaderCache.h`, `CacheExport.h`), and
+    Wave 87/88 M36-4 GLIR OpenGL->Metal Clip-Z Normalization (`m36RewriteGlVertexClipZ`, `'GLV4'`)
+    + M35-2 CVOpenGLESTextureCache NV12 bridge (fixing Bilibili app & OpenGL ES video black frames).
 """
 import argparse
 from pathlib import Path
@@ -63,7 +65,7 @@ def main() -> None:
 
     apply_git_patch(am, PATCH_DIR / "adreno-metal-24b119-overlay.patch")
 
-    print("\nPASS: 24B119 Wave 79c AdrenoMetal overlay applied cleanly against bfb49d4e.")
+    print("\nPASS: 24B119 Wave 88 (Boot 444) AdrenoMetal overlay applied cleanly against bfb49d4e.")
     print("Next steps (in UniXNU root with iOS 27 cross-toolchain / macOS Xcode):")
     print("  1. python3 scripts/build-adreno-metal-bridge.py --target ios27")
     print("  2. python3 scripts/build-turnip-darwin.py --target ios27")

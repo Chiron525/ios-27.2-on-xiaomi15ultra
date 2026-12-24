@@ -2581,7 +2581,7 @@ bool NativeUfsBlock::configureVerification ()
     return false;
   }
   unsigned slots = 1;
-  const unsigned maxForVolume = (strcmp (label, "SystemOS") == 0) ? 1536u : 384u;
+  const unsigned maxForVolume = (strcmp (label, "SystemOS") == 0) ? 1536u : 512u;
   if (PE_parse_boot_argn ("xy-ufs-cache", &slots, sizeof (slots)) && slots > 1) {
     compressedCacheSlots = (slots <= maxForVolume) ? slots : maxForVolume;
   }
