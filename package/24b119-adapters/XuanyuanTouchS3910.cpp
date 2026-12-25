@@ -1375,8 +1375,10 @@ static bool touchApplicationInfoProbe(TouchInspectionMaps *maps, unsigned slot, 
     bool sized = response && !touch_v1_parse_app(data,tcm.header.length,&app);
     char config[17] = {};
     if (sized) memcpy(config,app.config,16);
+    bool configKnown = !memcmp(config,"O1SC0020        ",16) ||
+        !memcmp(config,"O1CT0016        ",16);
     bool match = sized && !app.status && app.max_x == 1439 && app.max_y == 3199 && app.objects == 10 &&
-        !memcmp(config,"O1SC0020        ",16) && app.rows == 17 && app.cols == 38;
+        configKnown && app.rows == 17 && app.cols == 38;
     xuanyuan_touch_diag[6] = match ? 1u : 0u;
     if (match) xuanyuan_touch_diag[0] = 10;
     kprintf("XGPU XTCMAPP INFO received=%u payload=%u status=%x version=%u max-x=%u max-y=%u objects=%u rows=%u cols=%u config=%s match=%u\n",
